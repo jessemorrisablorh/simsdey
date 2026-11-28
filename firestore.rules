@@ -1,0 +1,182 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.role == 'superAdmin' ||
+        request.auth.token.role == 'admin' ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['superAdmin', 'admin']
+      );
+    }
+
+    function isSupportOrAdmin() {
+      return isAuthenticated() && (
+        isAdmin() ||
+        request.auth.token.role in ['support', 'financeManager', 'contentManager'] ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['support', 'financeManager', 'contentManager']
+      );
+    }
+
+    // Users Collection & User Subcollections (security, notifications, withdrawal_methods)
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.auth.uid == userId;
+      // Sensitive fields like role, accountStatus, verificationStatus cannot be self-escalated
+      allow update: if (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'accountStatus', 'verificationStatus'])) || isAdmin();
+      allow delete: if isAdmin();
+
+      // Subcollection: Security settings (PIN, Biometrics, Locks)
+      match /security/{docId} {
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+
+      // Subcollection: Notifications
+      match /notifications/{docId} {
+        allow read, write: if isOwner(userId) || isSupportOrAdmin();
+      }
+
+      // Subcollection: Withdrawal Methods (Saved MoMo & Bank Accounts)
+      match /withdrawal_methods/{docId} {
+        allow read, write: if isOwner(userId) || isSupportOrAdmin();
+      }
+    }
+
+    // User Wallets Collection
+    match /wallets/{userId} {
+      allow read, write: if isOwner(userId) || isSupportOrAdmin();
+    }
+
+    match /user_wallets/{userId} {
+      allow read, write: if isOwner(userId) || isSupportOrAdmin();
+    }
+
+    // Transactions Ledger
+    match /transactions/{transactionId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // eSIM Catalog (Products)
+    match /esim_products/{productId} {
+      allow read: if true; // Public marketplace
+      allow write: if isAdmin();
+    }
+
+    // eSIM Orders
+    match /esim_orders/{orderId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // Phone Numbers (Rented Numbers)
+    match /phone_numbers/{numberId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // SMS Activations (OTP Verification Orders)
+    match /sms_activations/{orderId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create, update: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isAdmin();
+    }
+
+    // Conversations & Messages
+    match /conversations/{conversationId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow write: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    match /messages/{messageId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+
+    // Calls
+    match /calls/{callId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create, update: if isAuthenticated();
+      allow delete: if isAdmin();
+    }
+
+    // Support Chats
+    match /support_chats/{userId} {
+      allow read, write: if isOwner(userId) || isSupportOrAdmin();
+
+      match /messages/{messageId} {
+        allow read, write: if isOwner(userId) || isSupportOrAdmin();
+      }
+    }
+
+    // Verification Requests (KYC / Identity)
+    match /verification_requests/{requestId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSupportOrAdmin();
+    }
+
+    // Support Appeals (Blocked account reinstatement requests)
+    match /support_appeals/{appealId} {
+      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isSupportOrAdmin();
+    }
+
+    // Pricing Rules
+    match /pricing_rules/{ruleId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Provider Configurations (Readable by authenticated users so client knows active carriers)
+    match /provider_configs/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Admin Stats (Admin profit counters & escrow metrics)
+    match /admin_stats/{statId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Admin Settings (e.g. withdrawal_permissions)
+    match /admin_settings/{settingId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /fraud_alerts/{alertId} {
+      allow read, write: if isSupportOrAdmin();
+    }
+
+    match /admin_logs/{logId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Broadcast Push Notifications (Audit history & recipient log)
+    match /broadcast_notifications/{broadcastId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /system_settings/{settingId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-[#090D16] text-slate-100;
+  }
+}
+
+/* Ensure all primary brand buttons and tabs use the website background color (#090D16) for maximum contrast & crisp readability */
+button.bg-brand-500,
+button.bg-brand-400,
+button[class*="bg-brand-500"],
+button[class*="bg-brand-400"],
+a.bg-brand-500,
+a.bg-brand-400,
+a[class*="bg-brand-500"],
+a[class*="bg-brand-400"],
+.text-obsidian-dark,
+.text-obsidian-bg,
+.text-obsidian-bg svg,
+.fill-obsidian-bg {
+  color: #090D16 !important;
+  fill: #090D16 !important;
+}
+
+/* Custom modern scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #090D16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #23354E;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #324765;
+}
+
+.glow-lime {
+  box-shadow: 0 0 25px rgba(132, 204, 22, 0.25);
+}
+
+.glow-lime-lg {
+  box-shadow: 0 0 40px rgba(132, 204, 22, 0.35);
+}
+
+.gradient-border {
+  background: linear-gradient(135deg, rgba(132, 204, 22, 0.4), rgba(35, 53, 78, 0.3));
+}

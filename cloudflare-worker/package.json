@@ -1,0 +1,12 @@
+{
+  "name": "simsdey-telecom",
+  "version": "1.0.0",
+  "description": "Simsdey Inbound Telecom Webhook Worker",
+  "main": "worker.js",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.91.0"
+  }
+}

@@ -1,0 +1,12 @@
+# Simsdey Robots.txt for Global Search Engine Crawlers
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /admin/*
+Disallow: /api/*
+
+# Host
+Host: https://simsdey.com
+
+# Sitemaps
+Sitemap: https://simsdey.com/sitemap.xml

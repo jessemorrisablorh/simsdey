@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "613477599198",
+    "project_id": "simsdey",
+    "storage_bucket": "simsdey.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:613477599198:android:6b182d8276d4fea863bf4f",
+        "android_client_info": {
+          "package_name": "com.simsdey.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBu72JSoRpiaQvTBMaQsCIq2mwWGEBncFc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
