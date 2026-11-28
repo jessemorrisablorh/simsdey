@@ -499,6 +499,7 @@ class SmsActivateSupplier implements SmsActivationSupplierInterface {
             status: SmsActivationStatus.waitingForSms,
             priceUsd: retailPriceUsd,
             priceGhs: retailPriceGhs,
+            supplierCost: 0.25,
             paymentMethod: paymentMethod,
             paystackReference: paystackReference,
             expiresAt: DateTime.now().add(const Duration(minutes: 20)),

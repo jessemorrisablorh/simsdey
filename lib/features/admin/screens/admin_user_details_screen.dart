@@ -572,7 +572,7 @@ class _AdminUserDetailsScreenState extends ConsumerState<AdminUserDetailsScreen>
                   children: [
                     StatusBadge.fromStatus(user.accountStatus.displayName),
                     StatusBadge.fromStatus(user.verificationStatus.displayName),
-                    if (user.role == 'admin')
+                    if (user.role == UserRole.admin)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                         decoration: BoxDecoration(

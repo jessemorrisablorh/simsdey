@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/countries.dart';
+import '../../../core/constants/telecom_constants.dart';
 import '../../../core/services/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../shared/widgets/status_badge.dart';
@@ -302,12 +303,14 @@ class AdminProvidersScreen extends ConsumerWidget {
                 if (newFee != null && newFee >= 0) {
                   await ref.read(firestoreServiceProvider).saveWithdrawalFeePercentage(newFee);
                   if (ctx.mounted) Navigator.of(ctx).pop();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: AppColors.success,
-                      content: Text('Withdrawal fee set to ${newFee.toStringAsFixed(1)}% across all platforms!'),
-                    ),
-                  );
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppColors.success,
+                        content: Text('Withdrawal fee set to ${newFee.toStringAsFixed(1)}% across all platforms!'),
+                      ),
+                    );
+                  }
                 }
               },
               child: const Text('Save Fee', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -394,12 +397,14 @@ class AdminProvidersScreen extends ConsumerWidget {
                   x: xCtrl.text.trim(),
                 );
                 if (ctx.mounted) Navigator.of(ctx).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    backgroundColor: AppColors.success,
-                    content: Text('Social media links updated successfully!'),
-                  ),
-                );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      backgroundColor: AppColors.success,
+                      content: Text('Social media links updated successfully!'),
+                    ),
+                  );
+                }
               },
               child: const Text('Save Links', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
