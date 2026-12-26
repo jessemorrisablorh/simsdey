@@ -66,7 +66,7 @@ npm run preview
 ### 🛡️ Admin Portal (`/admin`)
 1. **Analytics & Performance Overview (`/admin`)**:
    - Real-time platform KPI metrics (Total Users, Active eSIMs, SMS Activations, Gross Revenue).
-   - Live telecom & payment gateway operational statuses (Telnyx, 5SIM, SMSPool, Paystack).
+   - Live telecom & payment gateway operational statuses (Telnyx, Hero-SMS, 5SIM, Paystack).
 2. **User & Wallet Management (`/admin/users`)**:
    - Live users directory streamed directly from Firestore (`users` collection).
    - Balance adjustment modal to credit or debit any user's wallet with instant ledger entry.

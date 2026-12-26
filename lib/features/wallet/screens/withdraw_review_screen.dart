@@ -221,7 +221,7 @@ class _WithdrawReviewScreenState extends ConsumerState<WithdrawReviewScreen> {
                       _buildReceiptRow('Gross Amount', currency.format(amountLocal)),
                       const Divider(height: 16),
                       _buildReceiptRow(
-                        '1.5% Fee',
+                        '${(ref.read(withdrawalFeeRateProvider).value ?? ref.read(firestoreServiceProvider).withdrawalFeePercentage).toStringAsFixed(1)}% Fee',
                         '-${currency.format(feeLocal)}',
                         valueColor: AppColors.error,
                       ),

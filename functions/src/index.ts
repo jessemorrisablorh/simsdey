@@ -92,6 +92,22 @@ export const purchaseEsim = functions.https.onCall(async (data, context) => {
   return provision;
 });
 
+function getBillingPeriodDays(billingPeriod?: string): number {
+  switch ((billingPeriod || 'monthly').toLowerCase()) {
+    case 'daily':
+      return 1;
+    case 'weekly':
+      return 7;
+    case 'quarterly':
+      return 90;
+    case 'annual':
+      return 365;
+    case 'monthly':
+    default:
+      return 30;
+  }
+}
+
 /**
  * Rent Virtual Phone Number
  */
@@ -114,18 +130,20 @@ export const rentPhoneNumber = functions.https.onCall(async (data, context) => {
     numberId
   );
 
-  // 2. Purchase number from telecom carrier (defaults to Twilio)
-  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'twilio', db);
+  // 2. Purchase number from telecom carrier (defaults to Telnyx)
+  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'telnyx', db);
   const carrierResult = await provider.purchaseNumber(userId, phoneNumber, billingPeriod);
 
   // 3. Save to Firestore
   const now = new Date();
   const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + (billingPeriod === 'monthly' ? 30 : 7));
+  expiresAt.setDate(expiresAt.getDate() + getBillingPeriodDays(billingPeriod));
 
   const rentedRef = db.collection('phone_numbers').doc(carrierResult.numberId);
   await rentedRef.set({
     id: carrierResult.numberId,
+    externalRef: carrierResult.externalRef,
+    telnyxOrderId: provider.providerId === 'telnyx' ? carrierResult.numberId : null,
     userId,
     phoneNumber,
     countryCode,
@@ -135,11 +153,60 @@ export const rentPhoneNumber = functions.https.onCall(async (data, context) => {
     billingPeriod,
     status: 'active',
     autoRenew: true,
+    carrierReleased: false,
     purchasedAt: now.toISOString(),
     expiresAt: expiresAt.toISOString(),
   });
 
-  return { numberId: carrierResult.numberId, phoneNumber };
+  return { numberId: carrierResult.numberId, phoneNumber, externalRef: carrierResult.externalRef };
+});
+
+/**
+ * Release Rented Virtual Phone Number on Carrier & Mark Cancelled
+ */
+export const releasePhoneNumber = functions.https.onCall(async (data, context) => {
+  const callerUid = context.auth?.uid;
+  if (!callerUid) {
+    throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated.');
+  }
+
+  const numberDocId = String(data?.numberId || '').trim();
+  if (!numberDocId) {
+    throw new functions.https.HttpsError('invalid-argument', 'numberId is required.');
+  }
+
+  const numberRef = db.collection('phone_numbers').doc(numberDocId);
+  const snap = await numberRef.get();
+  if (!snap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Phone number record not found.');
+  }
+
+  const record = snap.data() || {};
+  if (record.userId !== callerUid) {
+    const userDoc = await db.collection('users').doc(callerUid).get();
+    const role = userDoc.data()?.role || context.auth?.token.role || 'customer';
+    if (!['admin', 'superAdmin', 'support'].includes(role)) {
+      throw new functions.https.HttpsError('permission-denied', 'Not authorized to release this number.');
+    }
+  }
+
+  const provider = await TelecomProviderFactory.getProviderWithFirestore(record.provider || 'telnyx', db);
+  const lookupRef = String(record.telnyxNumberId || record.externalRef || record.phoneNumber || numberDocId);
+  let released = await provider.releaseNumber(lookupRef);
+  if (!released && record.phoneNumber && lookupRef !== record.phoneNumber) {
+    released = await provider.releaseNumber(String(record.phoneNumber));
+  }
+
+  const nowIso = new Date().toISOString();
+  await numberRef.update({
+    status: 'cancelled',
+    autoRenew: false,
+    carrierReleased: released,
+    releasedAt: nowIso,
+    releaseReason: data?.reason || 'user_released',
+  });
+
+  return { released, numberId: numberDocId };
 });
 
 /**
@@ -162,7 +229,7 @@ export const sendSms = functions.https.onCall(async (data, context) => {
     conversationId
   );
 
-  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'twilio', db);
+  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'telnyx', db);
   const result = await provider.sendSMS(fromNumber, toNumber, text);
 
   // Record outbound message in Firestore
@@ -188,53 +255,16 @@ export const sendSms = functions.https.onCall(async (data, context) => {
  */
 export const getAvailablePhoneNumbers = functions.https.onCall(async (data, _context) => {
   const { countryCode, type, capability, providerName } = data || {};
-  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'twilio', db);
+  const provider = await TelecomProviderFactory.getProviderWithFirestore(providerName || 'telnyx', db);
   return await provider.getAvailableNumbers(countryCode || 'US', type, capability);
 });
 
 /**
- * Validate Provider Credentials (e.g. Twilio Account SID & Auth Token)
+ * Validate Provider Credentials (e.g. eSIM Access, Telnyx, Paystack)
  */
 export const testProviderConnection = functions.https.onCall(async (data, _context) => {
-  const { providerName, apiKey, apiSecret } = data || {};
-  const norm = (providerName || 'twilio').toLowerCase().trim();
-
-  if (norm === 'twilio') {
-    const sid = (apiKey || '').trim();
-    const token = (apiSecret || '').trim();
-
-    if (!sid) {
-      return { success: false, message: 'Account SID is required.' };
-    }
-    if (!sid.startsWith('AC') || sid.length !== 34) {
-      return { success: false, message: 'Invalid Account SID format. Twilio Account SID must start with AC and be exactly 34 characters long.' };
-    }
-    if (!token) {
-      return { success: false, message: 'Auth Token is required.' };
-    }
-
-    try {
-      const authHeader = `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`;
-      const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}.json`, {
-        headers: { Authorization: authHeader },
-      });
-
-      if (res.ok) {
-        const acc = (await res.json()) as any;
-        return {
-          success: true,
-          message: `Successfully connected to Twilio Account: ${acc.friendly_name || sid} (Status: ${acc.status})`,
-        };
-      } else {
-        return {
-          success: false,
-          message: `Twilio authentication failed with HTTP ${res.status}. Please verify your Account SID and Auth Token.`,
-        };
-      }
-    } catch (err: any) {
-      return { success: false, message: `Network/API connection error: ${err.message}` };
-    }
-  }
+  const { providerName, apiKey } = data || {};
+  const norm = (providerName || 'telnyx').toLowerCase().trim();
 
   if (norm === 'esim_access' || norm === 'esimaccess') {
     const accessCode = (apiKey || '').trim();
@@ -307,6 +337,13 @@ export const telecomSmsWebhook = functions.https.onRequest(async (req, res) => {
   }
 
   const body = req.body;
+  const eventType = String(body?.data?.event_type || '');
+  const direction = String(body?.data?.payload?.direction || '').toLowerCase();
+  if ((eventType && eventType !== 'message.received') || direction === 'outbound') {
+    res.status(200).json({ received: true, ignored: true });
+    return;
+  }
+
   const from = body?.data?.payload?.from?.phone_number || body?.From;
   const to = body?.data?.payload?.to?.[0]?.phone_number || body?.To;
   const text = body?.data?.payload?.text || body?.Body;
@@ -330,17 +367,32 @@ export const telecomCallWebhook = functions.https.onRequest(async (req, res) => 
   }
 
   const body = req.body;
-  const callId = body?.data?.payload?.call_control_id || body?.CallSid;
-  const from = body?.data?.payload?.from || body?.From;
-  const to = body?.data?.payload?.to || body?.To;
-  const event = body?.data?.event_type || 'call.initiated';
+  const payload = body?.data?.payload || {};
+  const callId = payload.call_control_id || body?.CallSid;
+  const from = payload.from || body?.From;
+  const to = payload.to || body?.To;
+  const event = String(body?.data?.event_type || 'call.initiated');
+  const direction = String(payload.direction || 'incoming');
+  const clientStateRaw = typeof payload.client_state === 'string' ? payload.client_state : undefined;
+
+  let durationSeconds = 0;
+  if (payload.start_time && payload.end_time) {
+    const s = Date.parse(payload.start_time);
+    const e = Date.parse(payload.end_time);
+    if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+      durationSeconds = Math.round((e - s) / 1000);
+    }
+  }
 
   if (callId && from && to) {
     await callWebhook.handleCallEvent({
       callId,
       from,
       to,
-      event: event.includes('hangup') ? 'hangup' : 'initiated',
+      event,
+      direction,
+      clientStateRaw,
+      durationSeconds,
     });
     res.status(200).json({ handled: true });
     return;
@@ -388,7 +440,7 @@ export const scheduledServiceMaintenance = functions.pubsub
       batch.update(doc.ref, { status: 'expired' });
     });
 
-    // 2. Auto-renew eligible numbers
+    // 2. Auto-renew eligible numbers OR release expired non-renewing numbers on carrier
     const numbersSnapshot = await db
       .collection('phone_numbers')
       .where('status', '==', 'active')
@@ -407,14 +459,50 @@ export const scheduledServiceMaintenance = functions.pubsub
             doc.id
           );
           const nextExpiry = new Date();
-          nextExpiry.setDate(nextExpiry.getDate() + 30);
+          nextExpiry.setDate(nextExpiry.getDate() + getBillingPeriodDays(data.billingPeriod));
           batch.update(doc.ref, { expiresAt: nextExpiry.toISOString() });
+          continue;
         } catch {
-          // If insufficient balance, expire number
-          batch.update(doc.ref, { status: 'expired', autoRenew: false });
+          // Fall through to carrier release when wallet renewal fails
         }
-      } else {
-        batch.update(doc.ref, { status: 'expired' });
+      }
+
+      const provider = await TelecomProviderFactory.getProviderWithFirestore(data.provider || 'telnyx', db);
+      const releaseTarget = String(data.telnyxNumberId || data.externalRef || data.phoneNumber || doc.id);
+      let released = await provider.releaseNumber(releaseTarget);
+      if (!released && data.phoneNumber && releaseTarget !== data.phoneNumber) {
+        released = await provider.releaseNumber(String(data.phoneNumber));
+      }
+
+      batch.update(doc.ref, {
+        status: 'expired',
+        autoRenew: false,
+        carrierReleased: released,
+        releasedAt: now.toISOString(),
+        releaseReason: data.autoRenew ? 'auto_renew_failed' : 'expired_no_autorenew',
+      });
+    }
+
+    // 3. Retry carrier release for any expired/cancelled numbers that failed an earlier release attempt
+    const unreleasedSnapshot = await db
+      .collection('phone_numbers')
+      .where('carrierReleased', '==', false)
+      .where('status', 'in', ['expired', 'cancelled'])
+      .get();
+
+    for (const doc of unreleasedSnapshot.docs) {
+      const data = doc.data();
+      const provider = await TelecomProviderFactory.getProviderWithFirestore(data.provider || 'telnyx', db);
+      const releaseTarget = String(data.telnyxNumberId || data.externalRef || data.phoneNumber || doc.id);
+      let released = await provider.releaseNumber(releaseTarget);
+      if (!released && data.phoneNumber && releaseTarget !== data.phoneNumber) {
+        released = await provider.releaseNumber(String(data.phoneNumber));
+      }
+      if (released) {
+        batch.update(doc.ref, {
+          carrierReleased: true,
+          releasedAt: now.toISOString(),
+        });
       }
     }
 

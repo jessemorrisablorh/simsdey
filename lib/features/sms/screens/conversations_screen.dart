@@ -1,28 +1,61 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:animate_do/animate_do.dart';
+import '../../../core/services/telecom_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../providers/sms_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../numbers/providers/numbers_provider.dart';
+import '../../numbers/widgets/talk_text_pack_sheet.dart';
 
-class ConversationsScreen extends ConsumerWidget {
+class ConversationsScreen extends ConsumerStatefulWidget {
   const ConversationsScreen({super.key});
+
+  @override
+  ConsumerState<ConversationsScreen> createState() => _ConversationsScreenState();
+}
+
+class _ConversationsScreenState extends ConsumerState<ConversationsScreen> {
+  Timer? _syncTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(ref.read(smsControllerProvider.notifier).syncInboundSms());
+      }
+    });
+    _syncTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted) {
+        unawaited(ref.read(smsControllerProvider.notifier).syncInboundSms());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _syncTimer?.cancel();
+    super.dispose();
+  }
 
   void _showNewMessageDialog(BuildContext context, WidgetRef ref) {
     final numbers = ref.read(userNumbersStreamProvider).value ?? [];
-    if (numbers.isEmpty) {
+    final smsNumbers = numbers.where((n) => n.isActive && n.supportsSms).toList();
+    if (smsNumbers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please rent a phone number first before sending SMS.')),
+        const SnackBar(content: Text('Please rent an active SMS-capable phone number first before sending SMS.')),
       );
       return;
     }
 
     final toController = TextEditingController();
     final msgController = TextEditingController();
-    String selectedFrom = numbers.first.phoneNumber;
+    String selectedFrom = smsNumbers.first.phoneNumber;
 
     showDialog(
       context: context,
@@ -42,8 +75,7 @@ class ConversationsScreen extends ConsumerWidget {
                     DropdownButton<String>(
                       value: selectedFrom,
                       isExpanded: true,
-                      items: numbers
-                          .where((n) => n.supportsSms)
+                      items: smsNumbers
                           .map((n) => DropdownMenuItem(value: n.phoneNumber, child: Text(n.phoneNumber)))
                           .toList(),
                       onChanged: (v) {
@@ -79,20 +111,48 @@ class ConversationsScreen extends ConsumerWidget {
                 ),
                 ElevatedButton(
                   onPressed: () async {
-                    final to = toController.text.trim();
+                    final rawTo = toController.text.trim();
                     final body = msgController.text.trim();
-                    if (to.isEmpty || body.isEmpty) return;
+                    if (rawTo.isEmpty || body.isEmpty) return;
 
+                    final to = TelnyxTelecomProvider.normalizePhoneE164(rawTo);
                     Navigator.of(ctx).pop();
-                    final convId = 'conv-${to.replaceAll(RegExp(r'\D'), '')}';
-                    await ref.read(smsControllerProvider.notifier).sendSms(
+                    final userId = ref.read(currentUserProvider)?.id ?? '';
+                    final digits = to.replaceAll(RegExp(r'\D'), '');
+                    final convId = userId.isNotEmpty
+                        ? 'conv_${userId}_$digits'
+                        : 'conv-$digits';
+                    final sent = await ref.read(smsControllerProvider.notifier).sendSms(
                           conversationId: convId,
                           fromNumber: selectedFrom,
                           toNumber: to,
                           text: body,
                         );
-                    if (context.mounted) {
-                      context.push('/chat/$convId?contactNumber=$to&fromNumber=$selectedFrom');
+                    if (!context.mounted) return;
+                    if (sent) {
+                      context.push(
+                        '/chat/$convId?contactNumber=${Uri.encodeComponent(to)}&fromNumber=${Uri.encodeComponent(selectedFrom)}',
+                      );
+                    } else {
+                      final err = ref.read(smsControllerProvider).error?.toString().replaceAll('Exception: ', '') ??
+                          'Unable to send SMS right now.';
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: AppColors.error,
+                          content: Text(err),
+                          action: (err.toLowerCase().contains('no sms credits') ||
+                                  err.toLowerCase().contains('talk & text'))
+                              ? SnackBarAction(
+                                  label: 'BOOST',
+                                  textColor: Colors.white,
+                                  onPressed: () => TalkTextPackSheet.show(
+                                    context,
+                                    fromNumber: selectedFrom,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      );
                     }
                   },
                   child: const Text('Send'),
@@ -106,7 +166,7 @@ class ConversationsScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final convsAsync = ref.watch(conversationsStreamProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -114,6 +174,13 @@ class ConversationsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Messages'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => TalkTextPackSheet.show(context),
+            icon: const Icon(Icons.bolt_rounded, size: 18),
+            label: const Text('Boost', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: () => _showNewMessageDialog(context, ref),

@@ -75,11 +75,14 @@ export class EsimGoProvider implements ITelecomProvider {
             result.esims?.[0] ||
             result;
 
-          const iccid = esimData.iccid || this.generateFallbackIccid();
+          const iccid = esimData.iccid || '';
           const smdpAddress = esimData.smdpAddress || 'smdp.io';
-          const matchingId = esimData.matchingId || `EGO-${Date.now().toString().slice(-6)}`;
           const activationCode =
-            esimData.qrCode || `LPA:1$${smdpAddress}$${matchingId}`;
+            esimData.qrCode ||
+            (esimData.matchingId ? `LPA:1$${smdpAddress}$${esimData.matchingId}` : '');
+          if (!activationCode) {
+            throw new Error(`eSIM Go order ${orderRef} did not return an activation code.`);
+          }
 
           const expires = new Date();
           expires.setDate(expires.getDate() + days);
@@ -95,63 +98,35 @@ export class EsimGoProvider implements ITelecomProvider {
           };
         } else {
           const errText = await response.text();
-          console.warn(`[eSIM Go] API call returned status ${response.status}: ${errText}. Falling back to standard eSIM Go LPA.`);
+          throw new Error(`eSIM Go HTTP ${response.status}: ${errText}`);
         }
       } catch (err) {
         console.error('[eSIM Go] Exception contacting eSIM Go API:', err);
+        throw err instanceof Error ? err : new Error('eSIM Go API request failed.');
       }
     }
 
-    // Default realistic eSIM Go SM-DP+ LPA format
-    const rand = Math.floor(100000 + Math.random() * 900000);
-    const iccid = this.generateFallbackIccid();
-    const smdpAddress = 'smdp.io';
-    const matchingId = `EGO-${countryCode.toUpperCase()}-${rand}`;
-    const activationCode = `LPA:1$${smdpAddress}$${matchingId}`;
-
-    const expires = new Date();
-    expires.setDate(expires.getDate() + days);
-
-    return {
-      orderId: `ord_ego_${rand}`,
-      iccid,
-      smdpAddress,
-      activationCode,
-      qrCodeData: activationCode,
-      provider: this.providerId,
-      expiresAt: expires.toISOString(),
-    };
+    throw new Error('eSIM Go live API key is not configured.');
   }
 
   /**
    * Check real-time bundle consumption & validity on eSIM Go
    */
   async getESIMStatus(iccid: string): Promise<any> {
-    if (this.apiKey) {
-      try {
-        const response = await fetch(`${this.baseUrl}/esims/${iccid}/bundles`, {
-          method: 'GET',
-          headers: {
-            'X-API-Key': this.apiKey,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (response.ok) {
-          return await response.json();
-        }
-      } catch (err) {
-        console.error('[eSIM Go] Failed to fetch bundle status for ICCID:', iccid, err);
-      }
+    if (!this.apiKey) {
+      throw new Error('eSIM Go live API key is not configured.');
     }
-
-    return {
-      iccid,
-      status: 'ACTIVE',
-      bundleState: 'consumed_partial',
-      provider: 'esim_go',
-      smdpAddress: 'smdp.io',
-    };
+    const response = await fetch(`${this.baseUrl}/esims/${iccid}/bundles`, {
+      method: 'GET',
+      headers: {
+        'X-API-Key': this.apiKey,
+        'Content-Type': 'application/json',
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`eSIM Go status check failed (HTTP ${response.status}).`);
+    }
+    return await response.json();
   }
 
   /**
@@ -161,12 +136,6 @@ export class EsimGoProvider implements ITelecomProvider {
     const gb = Math.max(1, Math.round(dataMb / 1024));
     // Standard eSIM Go bundle pattern: esim_{DATA}GB_{DAYS}D_{COUNTRY}_R
     return `esim_${gb}GB_${days}D_${countryCode.toUpperCase()}_R`;
-  }
-
-  private generateFallbackIccid(): string {
-    // Standard 8901 eSIM ICCID format
-    const randDigits = Math.floor(1000000000 + Math.random() * 9000000000);
-    return `890141032${randDigits}`;
   }
 
   // Virtual numbers and SMS are routed via Telnyx; eSIM Go focuses solely on eSIM data

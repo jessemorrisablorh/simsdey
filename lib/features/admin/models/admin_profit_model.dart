@@ -6,7 +6,7 @@ class AdminProfitModel {
   final double totalPlatformFees;     // From 1.5% withdrawal fees collected
   final double customerEscrowBalance; // Total funds in customer wallets (NOT admin money)
   final double totalGrossRevenue;     // All completed customer purchases
-  final double totalSupplierCosts;    // Cost paid to suppliers (eSIM Access, Twilio, SMSPool)
+  final double totalSupplierCosts;    // Cost paid to suppliers (eSIM Access, Telnyx, Hero-SMS, 5SIM)
   final double totalWithdrawnProfit;  // Past profit withdrawals by admin
 
   const AdminProfitModel({

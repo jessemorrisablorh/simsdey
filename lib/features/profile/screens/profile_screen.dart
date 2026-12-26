@@ -660,6 +660,32 @@ class ProfileScreen extends ConsumerWidget {
                     await launchUrl(uri, mode: LaunchMode.externalApplication);
                   },
                 ),
+                const SizedBox(height: 12),
+
+                // TikTok
+                _buildSocialItem(
+                  icon: Icons.music_note_rounded,
+                  color: isDark ? Colors.white : Colors.black,
+                  title: 'TikTok',
+                  subtitle: socialLinks['tiktok'] ?? 'https://tiktok.com',
+                  onTap: () async {
+                    final uri = Uri.parse(socialLinks['tiktok'] ?? 'https://tiktok.com');
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  },
+                ),
+                const SizedBox(height: 12),
+
+                // Telegram
+                _buildSocialItem(
+                  icon: Icons.send_rounded,
+                  color: const Color(0xFF26A5E4),
+                  title: 'Telegram',
+                  subtitle: socialLinks['telegram'] ?? 'https://t.me',
+                  onTap: () async {
+                    final uri = Uri.parse(socialLinks['telegram'] ?? 'https://t.me');
+                    await launchUrl(uri, mode: LaunchMode.externalApplication);
+                  },
+                ),
                 const SizedBox(height: 16),
               ],
             ),

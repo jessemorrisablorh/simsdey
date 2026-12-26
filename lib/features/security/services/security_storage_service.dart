@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -9,14 +9,29 @@ import '../models/security_settings_model.dart';
 class SecurityStorageService {
   static const String _legacyPrefsKey = 'simsdey_security_settings_v2';
   static const String _prefsKeyPrefix = 'simsdey_security_settings_user_';
-  static const String _fileName = 'simsdey_security_vault.json';
+  static const String _hashPrefix = 'sha256:';
 
   static String _getUserPrefsKey(String userId) => '$_prefsKeyPrefix$userId';
 
-  static File _getLocalFile([String? userId]) {
-    final tempDir = Directory.systemTemp;
-    final suffix = (userId != null && userId.isNotEmpty) ? '_$userId' : '';
-    return File('${tempDir.path}/simsdey_security_vault$suffix.json');
+  /// Hash a 4-digit PIN using salted SHA-256 so plaintext PINs are never persisted.
+  static String hashPin(String rawPin, String userId) {
+    final salt = userId.isNotEmpty ? userId : 'simsdey_pin_salt';
+    final digest = sha256.convert(utf8.encode('simsdey:$salt:$rawPin')).toString();
+    return '$_hashPrefix$digest';
+  }
+
+  /// Constant-time check supporting both salted SHA-256 hashes and legacy 4-digit PINs.
+  static bool verifyPinHash(String enteredPin, String storedPin, String userId) {
+    if (storedPin.startsWith(_hashPrefix)) {
+      final candidate = hashPin(enteredPin, userId);
+      if (candidate.length != storedPin.length) return false;
+      int diff = 0;
+      for (int i = 0; i < candidate.length; i++) {
+        diff |= candidate.codeUnitAt(i) ^ storedPin.codeUnitAt(i);
+      }
+      return diff == 0;
+    }
+    return enteredPin == storedPin;
   }
 
   /// Load persisted security settings for an authenticated user.
@@ -109,17 +124,8 @@ class SecurityStorageService {
       }
     }
 
-    // 2. Cache in user-scoped SharedPreferences
+    // 2. Cache in user-scoped SharedPreferences (never write PINs to /tmp)
     await _saveToPrefs(settings, userId);
-
-    // 3. Cache to user-scoped local file
-    try {
-      final file = _getLocalFile(userId);
-      final content = jsonEncode(settings.toMap());
-      await file.writeAsString(content, flush: true);
-    } catch (e) {
-      debugPrint('[SecurityStorage] Error saving security locally: $e');
-    }
   }
 
   static Future<void> _saveToPrefs(SecuritySettings settings, String userId) async {
@@ -139,13 +145,6 @@ class SecurityStorageService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_legacyPrefsKey);
     } catch (_) {}
-
-    try {
-      final legacyFile = File('${Directory.systemTemp.path}/$_fileName');
-      if (await legacyFile.exists()) {
-        await legacyFile.delete();
-      }
-    } catch (_) {}
   }
 
   /// Clear local device security settings (used on sign-out / new account creation)
@@ -156,15 +155,6 @@ class SecurityStorageService {
       final prefs = await SharedPreferences.getInstance();
       if (userId != null && userId.isNotEmpty) {
         await prefs.remove(_getUserPrefsKey(userId));
-      }
-    } catch (_) {}
-
-    try {
-      if (userId != null && userId.isNotEmpty) {
-        final userFile = _getLocalFile(userId);
-        if (await userFile.exists()) {
-          await userFile.delete();
-        }
       }
     } catch (_) {}
   }

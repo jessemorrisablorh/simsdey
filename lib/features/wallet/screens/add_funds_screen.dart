@@ -100,9 +100,9 @@ class _AddFundsScreenState extends ConsumerState<AddFundsScreen> {
     final localAmount = _localAmount;
     final usdAmount = currency.toUsd(localAmount);
 
-    if (usdAmount < 2.0) {
+    if (usdAmount < 5.0) {
       setState(() {
-        _errorMessage = 'Minimum deposit is ~\$2.00 (${currency.format(currency.fromUsd(2.0))})';
+        _errorMessage = 'Minimum deposit is \$5.00 USD (${currency.format(currency.fromUsd(5.0))})';
       });
       return;
     }

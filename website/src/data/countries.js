@@ -995,7 +995,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "GH": {
     "code": "GH",
     "assetPath": "assets/landmarks/gh.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/4/46/Independence_Arch_Accra_Ghana.jpg",
     "primaryNetwork": "Vodafone",
     "supportedNetworks": [
       "Vodafone Ghana",
@@ -1009,7 +1008,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "FR": {
     "code": "FR",
     "assetPath": "assets/landmarks/fr.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/85/Tour_Eiffel_Wikimedia_Commons_%28cropped%29.jpg",
     "primaryNetwork": "Orange / SFR",
     "supportedNetworks": [
       "Orange France",
@@ -1024,7 +1022,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "US": {
     "code": "US",
     "assetPath": "assets/landmarks/us.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a1/Statue_of_Liberty_7.jpg",
     "primaryNetwork": "AT&T / T-Mobile",
     "supportedNetworks": [
       "AT&T",
@@ -1038,7 +1035,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "GB": {
     "code": "GB",
     "assetPath": "assets/landmarks/gb.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/9/93/Clock_Tower_-_Palace_of_Westminster%2C_London_-_May_2007.jpg",
     "primaryNetwork": "Vodafone / EE",
     "supportedNetworks": [
       "Vodafone UK",
@@ -1053,7 +1049,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "DE": {
     "code": "DE",
     "assetPath": "assets/landmarks/de.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/a/a6/Brandenburger_Tor_abends.jpg",
     "primaryNetwork": "Telekom / Vodafone",
     "supportedNetworks": [
       "Telekom Deutschland",
@@ -1067,7 +1062,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "IT": {
     "code": "IT",
     "assetPath": "assets/landmarks/it.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/de/Colosseo_2020.jpg",
     "primaryNetwork": "TIM / Vodafone",
     "supportedNetworks": [
       "TIM Italia",
@@ -1082,7 +1076,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "ES": {
     "code": "ES",
     "assetPath": "assets/landmarks/es.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/e/ee/Sagrada_Familia_01.jpg",
     "primaryNetwork": "Movistar / Vodafone",
     "supportedNetworks": [
       "Movistar",
@@ -1097,7 +1090,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CA": {
     "code": "CA",
     "assetPath": "assets/landmarks/ca.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/9/96/Toronto_-_ON_-_Toronto_Skyline.jpg",
     "primaryNetwork": "Rogers / Telus",
     "supportedNetworks": [
       "Rogers",
@@ -1111,7 +1103,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "JP": {
     "code": "JP",
     "assetPath": "assets/landmarks/jp.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/1/1b/080103_hakkai_fuji.jpg",
     "primaryNetwork": "NTT Docomo / SoftBank",
     "supportedNetworks": [
       "NTT Docomo",
@@ -1126,7 +1117,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "AE": {
     "code": "AE",
     "assetPath": "assets/landmarks/ae.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/en/9/93/Burj_Khalifa.jpg",
     "primaryNetwork": "e& (Etisalat) / du",
     "supportedNetworks": [
       "e& (Etisalat UAE)",
@@ -1139,7 +1129,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "NG": {
     "code": "NG",
     "assetPath": "assets/landmarks/ng.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/6/6f/Lekki_Ikoyi_Bridge%2C_Lagos.jpg",
     "primaryNetwork": "MTN / Airtel",
     "supportedNetworks": [
       "MTN Nigeria",
@@ -1154,7 +1143,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "ZA": {
     "code": "ZA",
     "assetPath": "assets/landmarks/za.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/e/ec/Table_Mountain_Dusk_Panorama_Camps_Bay_Cape_Town_South_Africa.jpg",
     "primaryNetwork": "Vodacom / MTN",
     "supportedNetworks": [
       "Vodacom",
@@ -1169,7 +1157,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "KE": {
     "code": "KE",
     "assetPath": "assets/landmarks/ke.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/7/77/Nairobi_Skyline.jpg",
     "primaryNetwork": "Safaricom / Airtel",
     "supportedNetworks": [
       "Safaricom 5G",
@@ -1183,7 +1170,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "EG": {
     "code": "EG",
     "assetPath": "assets/landmarks/eg.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/a/af/All_Gizah_Pyramids.jpg",
     "primaryNetwork": "Vodafone / Orange",
     "supportedNetworks": [
       "Vodafone Egypt",
@@ -1198,7 +1184,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "IN": {
     "code": "IN",
     "assetPath": "assets/landmarks/in.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/da/Taj-Mahal.jpg",
     "primaryNetwork": "Jio / Airtel",
     "supportedNetworks": [
       "Reliance Jio",
@@ -1212,7 +1197,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CN": {
     "code": "CN",
     "assetPath": "assets/landmarks/cn.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/2/23/The_Great_Wall_of_China_at_Jinshanling-edit.jpg",
     "primaryNetwork": "China Mobile / China Unicom",
     "supportedNetworks": [
       "China Mobile",
@@ -1226,7 +1210,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "BR": {
     "code": "BR",
     "assetPath": "assets/landmarks/br.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/4/4f/Christ_the_Redeemer_-_Rio_de_Janeiro%2C_Brazil.jpg",
     "primaryNetwork": "Vivo / Claro",
     "supportedNetworks": [
       "Vivo",
@@ -1240,7 +1223,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "AU": {
     "code": "AU",
     "assetPath": "assets/landmarks/au.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/4/40/Sydney_Opera_House_Sails.jpg",
     "primaryNetwork": "Telstra / Optus",
     "supportedNetworks": [
       "Telstra",
@@ -1254,7 +1236,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "TR": {
     "code": "TR",
     "assetPath": "assets/landmarks/tr.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/2/22/Hagia_Sophia_Mars_2013.jpg",
     "primaryNetwork": "Turkcell / Vodafone",
     "supportedNetworks": [
       "Turkcell",
@@ -1268,7 +1249,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "SG": {
     "code": "SG",
     "assetPath": "assets/landmarks/sg.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/f/f9/Marina_Bay_Sands_in_the_evening_-_20101120.jpg",
     "primaryNetwork": "Singtel / StarHub",
     "supportedNetworks": [
       "Singtel",
@@ -1283,7 +1263,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "TH": {
     "code": "TH",
     "assetPath": "assets/landmarks/th.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/87/Wat_Arun_sunset.jpg",
     "primaryNetwork": "AIS / TrueMove H",
     "supportedNetworks": [
       "AIS 5G",
@@ -1297,7 +1276,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "NL": {
     "code": "NL",
     "assetPath": "assets/landmarks/nl.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/0/03/Amsterdam_Canal_at_Sunset.jpg",
     "primaryNetwork": "KPN / Vodafone",
     "supportedNetworks": [
       "KPN",
@@ -1311,7 +1289,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CH": {
     "code": "CH",
     "assetPath": "assets/landmarks/ch.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/6/60/Matterhorn_from_Domh%C3%BCtte_-_2010-08-11.jpg",
     "primaryNetwork": "Swisscom / Sunrise",
     "supportedNetworks": [
       "Swisscom",
@@ -1325,7 +1302,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "KR": {
     "code": "KR",
     "assetPath": "assets/landmarks/kr.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/df/Gyeongbokgung-Geunjeongjeon.jpg",
     "primaryNetwork": "SK Telecom / KT",
     "supportedNetworks": [
       "SK Telecom",
@@ -1339,7 +1315,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "SA": {
     "code": "SA",
     "assetPath": "assets/landmarks/sa.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/3/3d/Kingdom_Centre_Riyadh.jpg",
     "primaryNetwork": "stc / Mobily",
     "supportedNetworks": [
       "stc",
@@ -1353,7 +1328,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "MX": {
     "code": "MX",
     "assetPath": "assets/landmarks/mx.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/5/51/Chichen_Itza_3.jpg",
     "primaryNetwork": "Telcel / AT&T",
     "supportedNetworks": [
       "Telcel",
@@ -1367,7 +1341,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "PT": {
     "code": "PT",
     "assetPath": "assets/landmarks/pt.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/6/65/Torre_Bel%C3%A9m_April_2009-4a.jpg",
     "primaryNetwork": "MEO / Vodafone",
     "supportedNetworks": [
       "MEO",
@@ -1381,7 +1354,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "GR": {
     "code": "GR",
     "assetPath": "assets/landmarks/gr.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/da/The_Parthenon_in_Athens.jpg",
     "primaryNetwork": "Cosmote / Vodafone",
     "supportedNetworks": [
       "Cosmote",
@@ -1395,7 +1367,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "SE": {
     "code": "SE",
     "assetPath": "assets/landmarks/se.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/7/74/Stortorget_Gamla_Stan_Stockholm.jpg",
     "primaryNetwork": "Telia / Tele2",
     "supportedNetworks": [
       "Telia",
@@ -1410,7 +1381,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "NO": {
     "code": "NO",
     "assetPath": "assets/landmarks/no.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/4/46/Geirangerfjord_.jpg",
     "primaryNetwork": "Telenor / Telia",
     "supportedNetworks": [
       "Telenor Norge",
@@ -1424,7 +1394,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "DK": {
     "code": "DK",
     "assetPath": "assets/landmarks/dk.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b3/Nyhavn_Copenhagen.jpg",
     "primaryNetwork": "TDC / Telenor",
     "supportedNetworks": [
       "TDC Net",
@@ -1439,7 +1408,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "FI": {
     "code": "FI",
     "assetPath": "assets/landmarks/fi.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/e/ec/Helsinki_Cathedral.jpg",
     "primaryNetwork": "Elisa / Telia",
     "supportedNetworks": [
       "Elisa",
@@ -1453,7 +1421,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "BE": {
     "code": "BE",
     "assetPath": "assets/landmarks/be.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/6/67/The_Atomium_during_civil_twilight.jpg",
     "primaryNetwork": "Proximus / Orange",
     "supportedNetworks": [
       "Proximus",
@@ -1467,7 +1434,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "AT": {
     "code": "AT",
     "assetPath": "assets/landmarks/at.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c9/Wien_-_Schloss_Sch%C3%B6nbrunn.JPG",
     "primaryNetwork": "A1 / Magenta",
     "supportedNetworks": [
       "A1 Telekom Austria",
@@ -1481,7 +1447,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "IE": {
     "code": "IE",
     "assetPath": "assets/landmarks/ie.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/b/b3/Cliffs_of_Moher.jpg",
     "primaryNetwork": "Vodafone / Three",
     "supportedNetworks": [
       "Vodafone Ireland",
@@ -1495,7 +1460,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "ID": {
     "code": "ID",
     "assetPath": "assets/landmarks/id.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/8c/Borobudur-Nothwest-view.jpg",
     "primaryNetwork": "Telkomsel / Indosat",
     "supportedNetworks": [
       "Telkomsel",
@@ -1509,7 +1473,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "MY": {
     "code": "MY",
     "assetPath": "assets/landmarks/my.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/85/Petronas_Twin_Towers.jpg",
     "primaryNetwork": "CelcomDigi / Maxis",
     "supportedNetworks": [
       "CelcomDigi",
@@ -1523,7 +1486,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "VN": {
     "code": "VN",
     "assetPath": "assets/landmarks/vn.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/df/Ha_Long_Bay.jpg",
     "primaryNetwork": "Viettel / Vinaphone",
     "supportedNetworks": [
       "Viettel",
@@ -1537,7 +1499,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "PH": {
     "code": "PH",
     "assetPath": "assets/landmarks/ph.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/7/74/Chocolate_Hills_Bohol.jpg",
     "primaryNetwork": "Globe / Smart",
     "supportedNetworks": [
       "Globe Telecom",
@@ -1551,7 +1512,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "NZ": {
     "code": "NZ",
     "assetPath": "assets/landmarks/nz.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/8c/Milford_Sound_Fiordland_New_Zealand.jpg",
     "primaryNetwork": "One NZ / Spark",
     "supportedNetworks": [
       "One NZ (Vodafone)",
@@ -1565,7 +1525,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "AR": {
     "code": "AR",
     "assetPath": "assets/landmarks/ar.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/9/90/Obelisco_Buenos_Aires.jpg",
     "primaryNetwork": "Claro / Movistar",
     "supportedNetworks": [
       "Claro",
@@ -1579,7 +1538,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CO": {
     "code": "CO",
     "assetPath": "assets/landmarks/co.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/9/9a/Cartagena_de_Indias_street.jpg",
     "primaryNetwork": "Claro / Tigo",
     "supportedNetworks": [
       "Claro Colombia",
@@ -1594,7 +1552,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "PE": {
     "code": "PE",
     "assetPath": "assets/landmarks/pe.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/e/eb/Machu_Picchu%2C_Peru.jpg",
     "primaryNetwork": "Claro / Movistar",
     "supportedNetworks": [
       "Claro Peru",
@@ -1608,7 +1565,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CL": {
     "code": "CL",
     "assetPath": "assets/landmarks/cl.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/6/6e/Torres_del_Paine.jpg",
     "primaryNetwork": "Entel / WOM",
     "supportedNetworks": [
       "Entel Chile",
@@ -1623,7 +1579,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "MA": {
     "code": "MA",
     "assetPath": "assets/landmarks/ma.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/87/Koutoubia_Mosque_Marrakech.jpg",
     "primaryNetwork": "Maroc Telecom / Orange",
     "supportedNetworks": [
       "Maroc Telecom",
@@ -1637,7 +1592,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "TZ": {
     "code": "TZ",
     "assetPath": "assets/landmarks/tz.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/9/91/Mount_Kilimanjaro.jpg",
     "primaryNetwork": "Vodacom / Airtel",
     "supportedNetworks": [
       "Vodacom Tanzania",
@@ -1651,7 +1605,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "RW": {
     "code": "RW",
     "assetPath": "assets/landmarks/rw.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/f/f6/Kigali_convention_center.jpg",
     "primaryNetwork": "MTN / Airtel",
     "supportedNetworks": [
       "MTN Rwanda",
@@ -1664,7 +1617,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "ET": {
     "code": "ET",
     "assetPath": "assets/landmarks/et.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/7/77/Bet_Giyorgis_Lalibela.jpg",
     "primaryNetwork": "Ethio Telecom / Safaricom",
     "supportedNetworks": [
       "Ethio Telecom",
@@ -1677,7 +1629,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CI": {
     "code": "CI",
     "assetPath": "assets/landmarks/ci.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/0/05/Basilique_Notre-Dame_de_la_Paix.jpg",
     "primaryNetwork": "Orange / MTN",
     "supportedNetworks": [
       "Orange Côte d\\",
@@ -1691,7 +1642,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "SN": {
     "code": "SN",
     "assetPath": "assets/landmarks/sn.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/5/50/Monument_de_la_Renaissance_africaine.jpg",
     "primaryNetwork": "Orange / Free",
     "supportedNetworks": [
       "Orange Sénégal",
@@ -1705,7 +1655,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "QA": {
     "code": "QA",
     "assetPath": "assets/landmarks/qa.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/d/d3/Museum_of_Islamic_Art_Doha.jpg",
     "primaryNetwork": "Ooredoo / Vodafone",
     "supportedNetworks": [
       "Ooredoo Qatar",
@@ -1718,7 +1667,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "IL": {
     "code": "IL",
     "assetPath": "assets/landmarks/il.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/e/ee/Western_Wall_Jerusalem.jpg",
     "primaryNetwork": "Partner / Cellcom",
     "supportedNetworks": [
       "Partner",
@@ -1732,7 +1680,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "JO": {
     "code": "JO",
     "assetPath": "assets/landmarks/jo.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Al_Khazneh_Petra_edit.jpg",
     "primaryNetwork": "Zain / Orange",
     "supportedNetworks": [
       "Zain Jordan",
@@ -1746,7 +1693,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "IS": {
     "code": "IS",
     "assetPath": "assets/landmarks/is.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/1/11/Hallgrimskirkja.jpg",
     "primaryNetwork": "Síminn / Vodafone",
     "supportedNetworks": [
       "Síminn",
@@ -1760,7 +1706,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "CZ": {
     "code": "CZ",
     "assetPath": "assets/landmarks/cz.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/8/8c/Charles_Bridge_Prague.jpg",
     "primaryNetwork": "T-Mobile / O2",
     "supportedNetworks": [
       "T-Mobile Czech Republic",
@@ -1774,7 +1719,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "HU": {
     "code": "HU",
     "assetPath": "assets/landmarks/hu.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/7/7b/Hungarian_Parliament_Building.jpg",
     "primaryNetwork": "Magyar Telekom / Yettel",
     "supportedNetworks": [
       "Magyar Telekom",
@@ -1788,7 +1732,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "PL": {
     "code": "PL",
     "assetPath": "assets/landmarks/pl.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/3/36/Royal_Castle_Warsaw.jpg",
     "primaryNetwork": "Orange / Play",
     "supportedNetworks": [
       "Orange Polska",
@@ -1803,7 +1746,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "RO": {
     "code": "RO",
     "assetPath": "assets/landmarks/ro.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/c/c9/Bran_Castle.jpg",
     "primaryNetwork": "Orange / Vodafone",
     "supportedNetworks": [
       "Orange Romania",
@@ -1817,7 +1759,6 @@ export const COUNTRY_MEDIA_REGISTRY = {
   "HR": {
     "code": "HR",
     "assetPath": "assets/landmarks/hr.jpg",
-    "imageUrl": "https://upload.wikimedia.org/wikipedia/commons/3/34/Dubrovnik_Old_Town.jpg",
     "primaryNetwork": "Hrvatski Telekom / A1",
     "supportedNetworks": [
       "Hrvatski Telekom",
@@ -1838,7 +1779,7 @@ export function getCountryMedia(code, countryName = '') {
   return {
     code: upper,
     assetPath: '',
-    imageUrl: 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?auto=format&fit=crop&w=1200&q=80',
+    imageUrl: '/hero-bg-v2.jpg',
     primaryNetwork: 'Tier-1 Partner',
     supportedNetworks: ['Tier-1 Local Partner'],
     capitalOrCity: countryName,

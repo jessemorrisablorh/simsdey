@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/constants/telecom_constants.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/services/app_providers.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../wallet/models/transaction_model.dart';
 import '../../wallet/providers/wallet_provider.dart';
 import '../../notifications/models/notification_model.dart';
+import '../../referral/services/referral_service.dart';
 import '../models/sms_activation_model.dart';
 
 class ServiceFilterNotifier extends Notifier<String?> {
@@ -30,10 +33,26 @@ class ServiceSearchNotifier extends Notifier<String> {
 final serviceSearchQueryProvider = NotifierProvider<ServiceSearchNotifier, String>(ServiceSearchNotifier.new);
 
 final smsActivationPricesProvider = FutureProvider<List<SmsActivationPrice>>((ref) async {
+  if (Firebase.apps.isNotEmpty) {
+    try {
+      await ref.watch(appProviderConfigsStreamProvider.future);
+    } catch (_) {}
+  }
   final router = ref.watch(smsActivationRouterProvider);
   final serviceId = ref.watch(selectedServiceFilterProvider);
   final countryCode = ref.watch(selectedActivationCountryProvider);
   return router.getPrices(serviceId: serviceId, countryCode: countryCode);
+});
+
+final smsCountryCatalogProvider = FutureProvider<Map<String, SmsActivationPrice>>((ref) async {
+  if (Firebase.apps.isNotEmpty) {
+    try {
+      await ref.watch(appProviderConfigsStreamProvider.future);
+    } catch (_) {}
+  }
+  final router = ref.watch(smsActivationRouterProvider);
+  final countryCode = ref.watch(selectedActivationCountryProvider);
+  return router.getLiveCatalogForCountry(countryCode);
 });
 
 final userSmsActivationsProvider = StreamProvider<List<SmsActivationOrder>>((ref) {
@@ -60,9 +79,15 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
     return const AsyncValue.data(null);
   }
 
+  void ensurePolling() {
+    if (ref.read(activeSmsActivationsProvider).isNotEmpty) {
+      _startPollingIfWaiting();
+    }
+  }
+
   void _startPollingIfWaiting() {
     if (_pollingTimer != null && _pollingTimer!.isActive) return;
-    _pollingTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
       final active = ref.read(activeSmsActivationsProvider);
       if (active.isEmpty) {
         _pollingTimer?.cancel();
@@ -86,9 +111,12 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
     required double retailPriceGhs,
     required String paymentMethod,
     String? paystackReference,
+    double referralDiscountUsed = 0.0,
   }) async {
     state = const AsyncValue.loading();
     bool deductedFromWallet = false;
+    double consumedBonus = 0.0;
+    double payableUsd = retailPriceUsd;
 
     try {
       final user = ref.read(currentUserProvider);
@@ -106,17 +134,47 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
         return null;
       }
 
-      // 1. If paying with wallet, deduct upfront with refund guarantee
-      if (paymentMethod == 'wallet') {
-        deductedFromWallet = await ref.read(walletControllerProvider.notifier).deduct(
-              amount: retailPriceUsd,
-              type: TransactionType.numberRental,
-              description: 'SMS Activation: ${service.name} ($countryCode)',
-              referenceId: service.id,
-            );
-        if (!deductedFromWallet) {
-          state = AsyncValue.error('Insufficient wallet balance. Please add funds.', StackTrace.current);
-          return null;
+      final referralService = ReferralService();
+
+      if (paymentMethod == 'paystack') {
+        final eligibleDiscount = retailPriceUsd >= ReferralService.minQualifyingOrderUsd
+            ? referralDiscountUsed.clamp(0.0, retailPriceUsd)
+            : 0.0;
+        payableUsd = (retailPriceUsd - eligibleDiscount).clamp(0.0, retailPriceUsd);
+        if (eligibleDiscount > 0) {
+          consumedBonus = await referralService.consumeReferralBonusCredit(
+            userId: userId,
+            creditUsedUsd: eligibleDiscount,
+          );
+        }
+      } else {
+        final discountInfo = referralService.calculateDiscount(
+          availableBonusCredit: user.referralBonusCredit,
+          originalPriceUsd: retailPriceUsd,
+        );
+        final discountUsd = discountInfo.discountUsd;
+        payableUsd = discountInfo.payableUsd;
+
+        // 1. If paying with wallet, deduct net payable amount upfront with refund guarantee
+        if (payableUsd > 0) {
+          deductedFromWallet = await ref.read(walletControllerProvider.notifier).deduct(
+                amount: payableUsd,
+                type: TransactionType.numberRental,
+                description: discountUsd > 0
+                    ? 'SMS Activation: ${service.name} ($countryCode) • \$${discountUsd.toStringAsFixed(2)} Referral Bonus applied'
+                    : 'SMS Activation: ${service.name} ($countryCode)',
+                referenceId: service.id,
+              );
+          if (!deductedFromWallet) {
+            state = AsyncValue.error('Insufficient wallet balance. Please add funds.', StackTrace.current);
+            return null;
+          }
+        }
+        if (discountUsd > 0) {
+          consumedBonus = await referralService.consumeReferralBonusCredit(
+            userId: userId,
+            creditUsedUsd: discountUsd,
+          );
         }
       }
 
@@ -128,7 +186,7 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
         serviceName: service.name,
         countryCode: countryCode,
         countryName: countryName,
-        retailPriceUsd: retailPriceUsd,
+        retailPriceUsd: payableUsd,
         retailPriceGhs: retailPriceGhs,
         paymentMethod: paymentMethod,
         paystackReference: paystackReference,
@@ -139,11 +197,12 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
 
       // 4. Record Paystack transaction if paid via Paystack
       if (paymentMethod == 'paystack' && paystackReference != null) {
+        final safeTxId = 'tx_pstk_${paystackReference.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}';
         final tx = TransactionModel(
-          id: 'tx_pstk_${DateTime.now().millisecondsSinceEpoch}',
+          id: safeTxId,
           userId: userId,
           type: TransactionType.numberRental,
-          amount: retailPriceUsd,
+          amount: payableUsd,
           description: 'SMS Verification: ${service.name} ($countryCode • Paystack GH₵ ${retailPriceGhs.toStringAsFixed(2)})',
           status: 'completed',
           referenceId: paystackReference,
@@ -152,24 +211,67 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
         await ref.read(firestoreServiceProvider).addTransaction(tx);
       }
 
+      // 5. Trigger referral reward (first qualifying $12+ order releases $3.00 + affiliate commission)
+      await referralService.onRefereeFirstPurchase(
+        refereeUserId: userId,
+        purchaseAmountUsd: payableUsd,
+        originalOrderUsd: retailPriceUsd,
+      );
+
+      AnalyticsService.instance.logPurchase(
+        transactionId: paystackReference ?? order.id,
+        valueUsd: payableUsd,
+        itemId: service.id,
+        itemName: 'OTP: ${service.name} ($countryCode)',
+        itemCategory: 'quick_otp',
+        paymentMethod: paymentMethod,
+      );
+
       state = const AsyncValue.data(null);
       _startPollingIfWaiting();
       return order;
     } catch (e, st) {
-      if (deductedFromWallet) {
-        // Automatic refund if supplier fails to provision
+      String finalError = e.toString().replaceAll('Exception: ', '');
+      if (deductedFromWallet && payableUsd > 0) {
+        // Automatic refund if supplier fails to provision on wallet order
         try {
           final user = ref.read(currentUserProvider);
           if (user != null && user.id.isNotEmpty) {
             await ref.read(firestoreServiceProvider).depositWallet(
                   userId: user.id,
-                  amount: retailPriceUsd,
+                  amount: payableUsd,
                   paymentMethod: 'Refund (Activation Failed)',
                 );
           }
         } catch (_) {}
+      } else if (paymentMethod == 'paystack' && payableUsd > 0) {
+        // Protect Paystack customer: credit verified funds straight to Simsdey Wallet automatically
+        try {
+          final user = ref.read(currentUserProvider);
+          if (user != null && user.id.isNotEmpty) {
+            await ref.read(firestoreServiceProvider).depositWallet(
+                  userId: user.id,
+                  amount: payableUsd,
+                  paymentMethod: 'Auto-Credit (OTP Carrier Unavailable • Ref: ${paystackReference ?? ''})',
+                );
+            finalError =
+                '$finalError. Your payment of \$${payableUsd.toStringAsFixed(2)} USD has been automatically credited to your Simsdey Wallet (Ref: ${paystackReference ?? 'Paystack'}).';
+          }
+        } catch (_) {}
       }
-      state = AsyncValue.error(e, st);
+      if (consumedBonus > 0) {
+        final user = ref.read(currentUserProvider);
+        if (user != null && user.id.isNotEmpty) {
+          await ReferralService().restoreReferralBonusCredit(
+            userId: user.id,
+            creditToRestoreUsd: consumedBonus,
+          );
+        }
+      }
+      state = AsyncValue.error(finalError, st);
+      if (paymentMethod == 'paystack') {
+        throw Exception(finalError);
+      }
       return null;
     }
   }
@@ -209,7 +311,7 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
       final router = ref.read(smsActivationRouterProvider);
       await router.cancelActivation(order);
 
-      // 100% Refund Guarantee (SMSPool standard): money is refunded if no SMS received
+      // 100% Refund Guarantee: money is refunded if no SMS received
       final user = ref.read(currentUserProvider);
       if (user != null && user.id.isNotEmpty) {
         await ref.read(firestoreServiceProvider).depositWallet(
@@ -220,7 +322,7 @@ class SmsActivationController extends Notifier<AsyncValue<void>> {
       }
 
       final updated = order.copyWith(
-        status: reason.contains('Expired') ? SmsActivationStatus.expired : SmsActivationStatus.cancelled,
+        status: SmsActivationStatus.refunded,
         refundedAt: DateTime.now(),
       );
       await ref.read(firestoreServiceProvider).updateSmsActivation(updated);

@@ -49,8 +49,12 @@ dependencies:
   webview_flutter: ^4.14.1
   shared_preferences: ^2.5.6
   share_plus: ^13.3.1
-  connectivity_plus: ^7.3.2
+  connectivity_plus: ^6.1.2
   device_info_plus: ^13.3.0
+  crypto: ^3.0.8
+  telnyx_webrtc: ^4.5.2
+  firebase_messaging: ^17.2.0
+  firebase_analytics: ^13.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

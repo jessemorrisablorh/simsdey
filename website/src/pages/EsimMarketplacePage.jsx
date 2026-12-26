@@ -17,13 +17,15 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { ALL_COUNTRIES, getCountryMedia, findMatchingCountry } from '../data/countries';
-import { fetchEsimPlansForCountry } from '../services/telecomService';
+import { fetchEsimPlansWithSource, clearEsimPlansCache } from '../services/telecomService';
 import { formatDataAllowance } from '../utils/formatters';
 import { useAuth } from '../context/AuthContext';
 import AuthModal from '../components/AuthModal';
 import PaystackPaymentModal from '../components/PaystackPaymentModal';
 import ESimInstallModal from '../components/ESimInstallModal';
 import MyEsimsModal from '../components/MyEsimsModal';
+import useIsMobileViewport from '../hooks/useIsMobileViewport';
+import MobileAppBar from '../components/mobile/MobileAppBar';
 
 /**
  * EsimMarketplacePage
@@ -33,7 +35,11 @@ import MyEsimsModal from '../components/MyEsimsModal';
  * - lib/features/esim/screens/esim_country_screen.dart
  */
 export default function EsimMarketplacePage() {
+  const isMobile = useIsMobileViewport();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [mobileStep, setMobileStep] = useState(() =>
+    searchParams.get('country') || searchParams.get('q') ? 'plans' : 'countries'
+  );
 
   // Helper to resolve country from query params (?country=GH or ?q=Ghana)
   const resolveCountryFromParams = () => {
@@ -76,6 +82,9 @@ export default function EsimMarketplacePage() {
 
   const [selectedCategory, setSelectedCategory] = useState(null); // null = 'All Plans', 'local', 'regional', 'global'
   const [plans, setPlans] = useState([]);
+  const [catalogSource, setCatalogSource] = useState('live_api'); // 'live_api' | 'error'
+  const [catalogDiagnostic, setCatalogDiagnostic] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [isLoadingPlans, setIsLoadingPlans] = useState(false);
   const [fetchError, setFetchError] = useState(null);
 
@@ -86,7 +95,7 @@ export default function EsimMarketplacePage() {
   const [myEsimsOpen, setMyEsimsOpen] = useState(false);
   const [showNetworkSheet, setShowNetworkSheet] = useState(false);
 
-  const { currentUser, walletBalance, formatPrice } = useAuth();
+  const { currentUser, walletBalance, formatPrice, providerConfigsVersion } = useAuth();
 
   // Filter countries matching Flutter esim_country_screen.dart
   const filteredCountries = ALL_COUNTRIES.filter((c) => {
@@ -104,10 +113,12 @@ export default function EsimMarketplacePage() {
     setIsLoadingPlans(true);
     setFetchError(null);
 
-    fetchEsimPlansForCountry(selectedCountry.code, selectedCountry.name)
-      .then((data) => {
+    fetchEsimPlansWithSource(selectedCountry.code, selectedCountry.name)
+      .then((res) => {
         if (isMounted) {
-          setPlans(data || []);
+          setPlans(res?.plans || []);
+          setCatalogSource(res?.source || 'error');
+          setCatalogDiagnostic(res?.diagnostic || '');
           setIsLoadingPlans(false);
         }
       })
@@ -116,19 +127,16 @@ export default function EsimMarketplacePage() {
           console.error('[EsimMarketplacePage] Fetch error:', err);
           setFetchError(err.message || 'Error loading plans');
           setPlans([]);
+          setCatalogSource('error');
           setIsLoadingPlans(false);
         }
       });
 
     return () => { isMounted = false; };
-  }, [selectedCountry]);
+  }, [selectedCountry, providerConfigsVersion, reloadNonce]);
 
-  // Handle plan selection for checkout
+  // Handle plan selection for checkout (open full price breakdown even before sign-in)
   const handleSelectPlan = (plan) => {
-    if (!currentUser) {
-      setAuthModalOpen(true);
-      return;
-    }
     setSelectedPlanForPayment({
       ...plan,
       countryName: selectedCountry.name,
@@ -153,6 +161,237 @@ export default function EsimMarketplacePage() {
     return p.category === selectedCategory;
   });
 
+  if (isMobile) {
+    return (
+      <div className="min-h-screen bg-[#090D16] text-slate-100 pb-10">
+        <MobileAppBar
+          title={
+            mobileStep === 'countries'
+              ? 'Available Countries'
+              : `${selectedCountry.flag} ${selectedCountry.name}`
+          }
+          onBack={
+            mobileStep === 'plans'
+              ? () => {
+                  setMobileStep('countries');
+                  setSearchParams({});
+                }
+              : undefined
+          }
+          fallbackTo="/"
+          actions={
+            <button
+              type="button"
+              onClick={() => setMyEsimsOpen(true)}
+              className="px-3 py-1.5 rounded-xl bg-[#131D31] border border-[#1E293B] text-white font-bold text-xs flex items-center gap-1.5"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-brand-400" />
+              <span>My eSIMs</span>
+            </button>
+          }
+        />
+
+        {mobileStep === 'countries' ? (
+          <div className="px-4 py-3 space-y-3 max-w-lg mx-auto">
+            {/* Search Bar (matches Flutter ESimCountryScreen) */}
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <input
+                type="text"
+                placeholder="Search country or region (e.g. USA, UK, Japan)..."
+                value={countrySearch}
+                onChange={(e) => setCountrySearch(e.target.value)}
+                className="w-full bg-[#131D31] border border-[#1E293B] rounded-xl pl-10 pr-9 py-3 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-brand-500"
+              />
+              {countrySearch && (
+                <button
+                  type="button"
+                  onClick={() => setCountrySearch('')}
+                  aria-label="Clear search"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="text-[11px] font-semibold text-slate-400 px-1">
+              {filteredCountries.length} Destinations Available
+            </div>
+
+            <div className="divide-y divide-[#1E293B] rounded-2xl bg-[#131D31] border border-[#1E293B] overflow-hidden">
+              {filteredCountries.length === 0 ? (
+                <div className="py-12 text-center px-4 text-xs text-slate-400">
+                  No destinations found for &ldquo;{countrySearch}&rdquo;.
+                </div>
+              ) : (
+                filteredCountries.map((c) => (
+                  <button
+                    key={c.code}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCountry(c);
+                      setSearchParams({ country: c.code });
+                      setMobileStep('plans');
+                    }}
+                    className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-white/5 active:bg-white/10 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-2xl leading-none shrink-0">{c.flag}</span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white truncate">{c.name}</div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {c.code} • 4G / 5G High-Speed Coverage
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="px-4 py-4 space-y-4 max-w-lg mx-auto">
+            {/* Compact Country Hero */}
+            <div className="relative rounded-2xl overflow-hidden border border-[#1E293B] h-40 flex flex-col justify-between p-4">
+              <div
+                className="absolute inset-0 bg-cover bg-center opacity-50"
+                style={{ backgroundImage: `url(${media.imageUrl || '/hero-bg-v2.jpg'})` }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black via-black/65 to-black/30" />
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-black/60 border border-white/20 text-[10px] font-semibold text-white flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-emerald-400" />
+                  {media.landmarkName || `${selectedCountry.name} Roaming`}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-black/60 border border-white/20 text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                  <Wifi className="w-3 h-3" />
+                  {media.speed}
+                </span>
+              </div>
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="text-3xl shrink-0">{selectedCountry.flag}</span>
+                  <div className="min-w-0">
+                    <h2 className="font-display font-extrabold text-xl text-white truncate">
+                      {selectedCountry.name}
+                    </h2>
+                    <p className="text-[11px] text-emerald-400 font-semibold truncate">
+                      {media.network || 'Tier-1 Local Carriers'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileStep('countries')}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-bold text-white shrink-0"
+                >
+                  Change
+                </button>
+              </div>
+            </div>
+
+            {/* Category Chips */}
+            <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+              {[
+                { label: 'All Plans', value: null },
+                { label: 'Local', value: 'local' },
+                { label: 'Regional', value: 'regional' },
+                { label: 'Global', value: 'global' },
+              ].map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setSelectedCategory(chip.value)}
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all ${
+                    selectedCategory === chip.value
+                      ? 'bg-brand-500 text-obsidian-bg'
+                      : 'bg-[#131D31] border border-[#1E293B] text-slate-300'
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Plans List */}
+            {isLoadingPlans ? (
+              <div className="py-16 flex justify-center">
+                <div className="w-7 h-7 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+              </div>
+            ) : fetchError || displayedPlans.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-[#131D31] border border-[#1E293B] text-center space-y-3">
+                <p className="text-xs text-slate-300">
+                  {fetchError || catalogDiagnostic || `No live eSIM plans available for ${selectedCountry.name} right now.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearEsimPlansCache();
+                    setReloadNonce((n) => n + 1);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-bold text-xs inline-flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {displayedPlans.map((plan) => (
+                  <div
+                    key={plan.id}
+                    className="p-4 rounded-2xl bg-[#131D31] border border-[#1E293B] flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-display font-extrabold text-lg text-white">
+                          {formatDataAllowance(plan.dataAllowanceMb)}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-400 text-[10px] font-bold uppercase">
+                          {plan.validityDays} Days
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-300 truncate">{plan.name}</div>
+                      <div className="text-[11px] text-slate-400 flex items-center gap-2">
+                        <span>{plan.speed || '4G/5G LTE'}</span>
+                        <span>•</span>
+                        <span>Data Only</span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPlan(plan)}
+                      className="px-4 py-2.5 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs shrink-0 shadow-md shadow-brand-500/15 active:scale-95 transition-transform"
+                    >
+                      {formatPrice(plan.price)}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+        <PaystackPaymentModal
+          isOpen={Boolean(selectedPlanForPayment)}
+          onClose={() => setSelectedPlanForPayment(null)}
+          plan={selectedPlanForPayment}
+          onSuccess={handlePaymentSuccess}
+        />
+        <ESimInstallModal
+          isOpen={Boolean(activeInstalledOrder)}
+          onClose={() => setActiveInstalledOrder(null)}
+          order={activeInstalledOrder}
+        />
+        <MyEsimsModal isOpen={myEsimsOpen} onClose={() => setMyEsimsOpen(false)} />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
       
@@ -167,7 +406,7 @@ export default function EsimMarketplacePage() {
               eSIM Store
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Instant activation • 100% Digital eSIM
+              Digital eSIM QR Delivery • Carrier-dependent speeds
             </p>
           </div>
         </div>
@@ -195,22 +434,28 @@ export default function EsimMarketplacePage() {
 
             {/* Search Country Bar (Matching Flutter line 67) */}
             <div className="relative mb-3">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <label htmlFor="esim-country-search" className="sr-only">
+                Search destination country or region
+              </label>
               <input
+                id="esim-country-search"
                 type="text"
                 placeholder="Search country or region (e.g. USA, UK, Japan)..."
                 value={countrySearch}
                 onChange={(e) => setCountrySearch(e.target.value)}
-                className="w-full bg-obsidian-surface border border-obsidian-border rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-500 transition-colors"
+                className="w-full bg-obsidian-surface border border-obsidian-border rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-brand-500 transition-colors"
               />
               {countrySearch && (
                 <button
+                  type="button"
                   onClick={() => {
                     setCountrySearch('');
                     setSearchParams({});
                   }}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-white"
                   title="Clear search"
+                  aria-label="Clear country search"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -297,10 +542,10 @@ export default function EsimMarketplacePage() {
                         <span className="text-2xl">{c.flag}</span>
                         <div className="text-left">
                           <span className="font-bold text-xs sm:text-sm block leading-tight">{c.name}</span>
-                          <span className="text-[10px] text-slate-500 font-mono uppercase">{c.code}</span>
+                          <span className="text-[10px] text-slate-400 font-mono uppercase">{c.code}</span>
                         </div>
                       </div>
-                      <ChevronRight className={`w-4 h-4 ${isSelected ? 'text-brand-400' : 'text-slate-600'}`} />
+                      <ChevronRight className={`w-4 h-4 ${isSelected ? 'text-brand-400' : 'text-slate-400'}`} />
                     </button>
                   );
                 })
@@ -318,9 +563,9 @@ export default function EsimMarketplacePage() {
             
             {/* Background Landmark Image */}
             <div 
-              className="absolute inset-0 bg-cover bg-center"
+              className="absolute inset-0 bg-cover bg-center opacity-50"
               style={{ 
-                backgroundImage: `url(${media.imageUrl})`,
+                backgroundImage: `url(${media.imageUrl || '/hero-bg-v2.jpg'})`,
               }}
             />
 
@@ -367,20 +612,38 @@ export default function EsimMarketplacePage() {
           </div>
 
           {/* 2. DATA PLANS TITLE BAR (Matching Flutter lines 260-305) */}
-          <div className="flex items-center justify-between mb-4 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4 px-1">
             <div>
               <h3 className="font-display font-extrabold text-lg sm:text-xl text-white">
                 Prepaid Data Packages
               </h3>
               <p className="text-xs text-slate-400">
-                Instant activation • 100% Digital eSIM
+                Digital eSIM QR Delivery • Carrier-dependent speeds
               </p>
             </div>
 
             {!isLoadingPlans && (
-              <span className="px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 font-bold text-xs">
-                {displayedPlans.length} plans
-              </span>
+              <div className="flex items-center gap-2">
+                {catalogSource === 'live_api' && (
+                  <span className="px-2.5 py-1 rounded-full border text-[11px] font-bold flex items-center gap-1.5 bg-emerald-500/10 border-emerald-500/30 text-emerald-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Live Carrier Feed
+                  </span>
+                )}
+                <button
+                  onClick={() => {
+                    clearEsimPlansCache();
+                    setReloadNonce((n) => n + 1);
+                  }}
+                  title="Refresh packages"
+                  className="p-1.5 rounded-full bg-obsidian-card border border-obsidian-border text-slate-400 hover:text-brand-400 hover:border-brand-500/40 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 font-bold text-xs">
+                  {displayedPlans.length} plans
+                </span>
+              </div>
             )}
           </div>
 
@@ -389,20 +652,29 @@ export default function EsimMarketplacePage() {
             <div className="py-24 text-center bg-obsidian-card rounded-[24px] border border-obsidian-border">
               <RefreshCw className="w-8 h-8 text-brand-400 animate-spin mx-auto mb-3" />
               <p className="text-sm font-bold text-slate-300">Loading available eSIM packages...</p>
-              <p className="text-xs text-slate-500 mt-1">Connecting to eSIM Access Global API</p>
+              <p className="text-xs text-slate-400 mt-1">Connecting to global carrier network</p>
             </div>
           ) : displayedPlans.length === 0 ? (
-            /* Empty State (Matching Flutter lines 334-343) */
             <div className="py-20 text-center bg-obsidian-card rounded-[24px] border border-obsidian-border p-6">
               <div className="w-12 h-12 rounded-2xl bg-slate-800 text-slate-500 flex items-center justify-center mx-auto mb-3">
                 <Globe className="w-6 h-6" />
               </div>
               <h4 className="font-bold text-white text-base">
-                No eSIM found for {selectedCountry.name}
+                {catalogDiagnostic ? 'Unable to load live carrier packages' : `No live eSIM found for ${selectedCountry.name}`}
               </h4>
               <p className="text-xs text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
-                There are currently no active mobile data packages available in {selectedCountry.name} ({selectedCountry.code}). Please explore another country or check back soon.
+                {catalogDiagnostic || `There are currently no active mobile data packages available in ${selectedCountry.name} (${selectedCountry.code}).`}
               </p>
+              <button
+                onClick={() => {
+                  clearEsimPlansCache();
+                  setReloadNonce((n) => n + 1);
+                }}
+                className="mt-4 px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-colors inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Live Inventory</span>
+              </button>
             </div>
           ) : (
             /* Plan Cards List (Matching Flutter lines 621-699) */
@@ -491,11 +763,22 @@ export default function EsimMarketplacePage() {
 
       {/* MODAL 1: Network Details Sheet (Matching Flutter lines 83-231) */}
       {showNetworkSheet && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-          <div className="bg-obsidian-surface border border-obsidian-border rounded-[24px] max-w-md w-full p-6 relative shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+          onClick={() => setShowNetworkSheet(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="network-sheet-heading"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-obsidian-surface border border-obsidian-border rounded-[24px] max-w-md w-full p-6 relative shadow-2xl"
+          >
             <button
+              type="button"
               onClick={() => setShowNetworkSheet(false)}
-              className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-white"
+              aria-label="Close network coverage details"
+              className="absolute top-5 right-5 p-2 rounded-xl text-slate-300 hover:text-white"
             >
               <X className="w-5 h-5" />
             </button>
@@ -503,7 +786,7 @@ export default function EsimMarketplacePage() {
             <div className="flex items-center gap-3 mb-4">
               <span className="text-3xl">{selectedCountry.flag}</span>
               <div>
-                <h3 className="font-extrabold text-white text-base">
+                <h3 id="network-sheet-heading" className="font-extrabold text-white text-base">
                   {selectedCountry.name} Network Coverage
                 </h3>
                 <p className="text-xs text-slate-400">
@@ -551,6 +834,7 @@ export default function EsimMarketplacePage() {
           onClose={() => setSelectedPlanForPayment(null)}
           plan={selectedPlanForPayment}
           onSuccess={handlePaymentSuccess}
+          onRequireAuth={() => setAuthModalOpen(true)}
         />
       )}
 

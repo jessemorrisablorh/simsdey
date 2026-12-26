@@ -115,10 +115,10 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
       return;
     }
 
-    if (enteredAmountUsd < 1.0) {
+    if (enteredAmountUsd < 5.0) {
       setState(
         () => _errorMessage =
-            'Minimum withdrawal is \$1.00 USD (${currency.format(currency.fromUsd(1.0))}).',
+            'Minimum withdrawal is \$5.00 USD (${currency.format(currency.fromUsd(5.0))}).',
       );
       return;
     }
@@ -133,6 +133,7 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
 
     final userEmail = user?.email ?? 'customer@simsdey.com';
 
+    // 1.5% transaction fee calculation
     // Dynamic transaction fee calculation
     final transactionFeeRate = _getTransactionFeeRate();
     final feeLocal = enteredAmountLocal * transactionFeeRate;
@@ -310,7 +311,7 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
                       ),
                       const SizedBox(height: 8),
                       _buildReceiptRow(
-                        'Fee (1.5%)',
+                        'Fee (${(_getTransactionFeeRate() * 100).toStringAsFixed(1)}%)',
                         '- ${currency.format(feeLocal)} (≈ \$${feeUsd.toStringAsFixed(2)})',
                       ),
                       const SizedBox(height: 8),
@@ -446,8 +447,10 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
     final currentCountryCode = ref.watch(currentCountryProvider);
     final allowedPhoneCountries =
         ref.watch(phoneWithdrawalCountriesProvider).value ?? const ['GH'];
-    final isMoMoAllowed =
-        isPhoneWithdrawalAllowed(currentCountryCode, allowedPhoneCountries);
+    final isMoMoAllowed = isPhoneWithdrawalAllowed(
+      currentCountryCode,
+      allowedPhoneCountries,
+    );
 
     // All saved withdrawal methods (MoMo and Bank Accounts) are eligible
     final eligibleMethods = savedMethods;
@@ -472,7 +475,8 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
     final enteredAmountLocal = _getEnteredAmount();
     final enteredAmountUsd = currency.toUsd(enteredAmountLocal);
 
-    final dynamicFeePct = ref.watch(withdrawalFeeRateProvider).value ??
+    final dynamicFeePct =
+        ref.watch(withdrawalFeeRateProvider).value ??
         ref.watch(firestoreServiceProvider).withdrawalFeePercentage;
     final transactionFeeRate = dynamicFeePct / 100.0;
 
@@ -686,7 +690,7 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
                               child: Text(
                                 PaystackService.formatGhs(
                                   balanceUsd *
-                                      PaystackService.defaultUsdToGhsRate,
+                                      PaystackService.currentUsdToGhsRate,
                                 ),
                                 style: const TextStyle(
                                   fontSize: 12,
@@ -840,10 +844,11 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: (isMoMoAllowed
-                                          ? AppColors.primary
-                                          : const Color(0xFF3B82F6))
-                                      .withAlpha(20),
+                                  color:
+                                      (isMoMoAllowed
+                                              ? AppColors.primary
+                                              : const Color(0xFF3B82F6))
+                                          .withAlpha(20),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
@@ -951,7 +956,11 @@ class _WithdrawalDialogState extends ConsumerState<WithdrawalDialog> {
                                   }
                                 },
                                 icon: const Icon(Icons.add_rounded, size: 16),
-                                label: Text(isMoMoAllowed ? 'Add Payout Method' : 'Add Bank Account'),
+                                label: Text(
+                                  isMoMoAllowed
+                                      ? 'Add Payout Method'
+                                      : 'Add Bank Account',
+                                ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppColors.primary,
                                   foregroundColor: AppColors.onPrimary,

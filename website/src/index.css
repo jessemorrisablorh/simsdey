@@ -6,6 +6,15 @@
   body {
     @apply bg-[#090D16] text-slate-100;
   }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #84cc16;
+    outline-offset: 2px;
+  }
 }
 
 /* Ensure all primary brand buttons and tabs use the website background color (#090D16) for maximum contrast & crisp readability */

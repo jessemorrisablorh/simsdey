@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:animate_do/animate_do.dart';
+import '../../../core/providers/currency_provider.dart';
 import '../../../core/theme/app_colors.dart';
-import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/custom_button.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../providers/referral_provider.dart';
+import '../services/referral_service.dart';
 
 class ReferralScreen extends ConsumerWidget {
   const ReferralScreen({super.key});
@@ -15,14 +17,14 @@ class ReferralScreen extends ConsumerWidget {
   void _shareInvite(BuildContext context, String code) async {
     HapticFeedback.lightImpact();
     final message =
-        'Get \$3.00 (GH₵45) free credit on Simsdey for your next travel eSIM or private US/UK phone number! ✈️\n\n'
+        'Get \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome bonus on Simsdey for your next travel eSIM or US/UK verification number! ✈️\n\n'
         'Use my invite code: $code\n'
         'Download Simsdey: https://simsdey.com/app?ref=$code';
     try {
       await SharePlus.instance.share(
         ShareParams(
           text: message,
-          subject: 'Here is \$3.00 free credit on Simsdey!',
+          subject: 'Here is \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome credit on Simsdey!',
         ),
       );
     } catch (_) {
@@ -181,9 +183,9 @@ class ReferralScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              const Text(
-                'Enter an invite code to claim your \$3.00 (GH₵45) welcome credit on your first order.',
-                style: TextStyle(fontSize: 12.5, color: AppColors.lightTextSecondary),
+              Text(
+                'Enter an invite code to claim your \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome discount on \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ orders.',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.lightTextSecondary),
               ),
               const SizedBox(height: 16),
               TextField(
@@ -202,7 +204,7 @@ class ReferralScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 20),
               CustomButton(
-                label: 'Claim \$3.00 Bonus',
+                label: 'Claim \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} Bonus',
                 onPressed: () async {
                   final code = codeController.text.trim();
                   if (code.isNotEmpty) {
@@ -216,7 +218,7 @@ class ReferralScreen extends ConsumerWidget {
                           backgroundColor: ok ? AppColors.success : AppColors.error,
                           content: Text(
                             ok
-                                ? 'Bonus claimed! \$3.00 welcome credit activated! 🎉'
+                                ? 'Bonus claimed! \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome credit activated! 🎉'
                                 : 'Invalid code or already redeemed.',
                           ),
                         ),
@@ -235,25 +237,30 @@ class ReferralScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final referralAsync = ref.watch(referralDataProvider);
+    final user = ref.watch(currentUserProvider);
+    final currency = ref.watch(activeCurrencyProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final hasAlreadyRedeemed = user?.referredBy != null && user!.referredBy!.isNotEmpty;
+    final bonusCredit = user?.referralBonusCredit ?? 0.0;
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Refer & Earn'),
         actions: [
-          TextButton.icon(
-            onPressed: () => _showRedeemCodeSheet(context, ref),
-            icon: const Icon(Icons.card_giftcard, size: 16, color: AppColors.primary),
-            label: const Text(
-              'Have a code?',
-              style: TextStyle(
-                color: AppColors.primary,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
+          if (!hasAlreadyRedeemed)
+            TextButton.icon(
+              onPressed: () => _showRedeemCodeSheet(context, ref),
+              icon: const Icon(Icons.card_giftcard, size: 16, color: AppColors.primary),
+              label: const Text(
+                'Have a code?',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
               ),
             ),
-          ),
           const SizedBox(width: 8),
         ],
       ),
@@ -266,6 +273,43 @@ class ReferralScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (bonusCredit > 0) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.success.withAlpha(22),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.success.withAlpha(90)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.card_giftcard_rounded, color: AppColors.success, size: 22),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${currency.format(currency.fromUsd(bonusCredit))} Welcome Credit Active',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                  color: AppColors.success,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Automatically applied as a discount on qualifying orders of ${currency.format(currency.fromUsd(ReferralService.minQualifyingOrderUsd))}+ (\$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ USD).',
+                                style: const TextStyle(fontSize: 11.5, color: AppColors.lightTextSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 // 1. Hero Viral Card ("Give $3, Get $3")
                 FadeInDown(
                   duration: const Duration(milliseconds: 350),
@@ -313,7 +357,7 @@ class ReferralScreen extends ConsumerWidget {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Give \$3.00, Get \$3.00',
+                          'Earn on Every 1st Order',
                           style: GoogleFonts.spaceGrotesk(
                             fontSize: 28,
                             fontWeight: FontWeight.w800,
@@ -322,9 +366,9 @@ class ReferralScreen extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'Share your code with friends or followers. They get \$3.00 free credit, and you earn \$3.00 cash when they make their first purchase!',
-                          style: TextStyle(
+                        Text(
+                          'Friends get \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} off \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ orders, and you earn \$0.10–\$${ReferralService.maxOneTimeRewardUsd.toStringAsFixed(2)} one-time cash the moment they complete their very first order (even Quick OTPs)!',
+                          style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w500,
                             color: Color(0xFF131D31),
@@ -428,7 +472,7 @@ class ReferralScreen extends ConsumerWidget {
                     Expanded(
                       child: _buildMetricTile(
                         label: 'Total Earned',
-                        value: Formatters.formatCurrency(referral.totalEarnedUsd),
+                        value: currency.format(currency.fromUsd(referral.totalEarnedUsd)),
                         icon: Icons.monetization_on_outlined,
                         isDark: isDark,
                         valueColor: AppColors.primary,
@@ -518,15 +562,15 @@ class ReferralScreen extends ConsumerWidget {
                 const SizedBox(height: 10),
                 _buildStepRow(
                   number: '2',
-                  title: 'They get \$3.00 credit',
-                  desc: 'Your friend gets an instant \$3.00 (GH₵45) discount on their first eSIM package or private number rental.',
+                  title: 'They buy any service',
+                  desc: 'Whether they buy a Quick OTP, virtual number, or a \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ eSIM (\$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} off), their 1st purchase counts.',
                   isDark: isDark,
                 ),
                 const SizedBox(height: 10),
                 _buildStepRow(
                   number: '3',
-                  title: 'You get \$3.00 cash',
-                  desc: 'As soon as their first order finishes, \$3.00 cash lands directly in your Simsdey wallet ready to withdraw to Mobile Money.',
+                  title: 'You earn \$0.10–\$${ReferralService.maxOneTimeRewardUsd.toStringAsFixed(2)} once',
+                  desc: 'As soon as their first order finishes, your one-time reward (\$0.10 on OTPs up to \$${ReferralService.maxOneTimeRewardUsd.toStringAsFixed(2)} on \$12+ eSIMs) lands in your Simsdey wallet.',
                   isDark: isDark,
                 ),
                 const SizedBox(height: 24),
@@ -588,7 +632,9 @@ class ReferralScreen extends ConsumerWidget {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  entry.hasPurchased ? 'First purchase completed' : 'Joined • Pending first order',
+                                  entry.hasPurchased
+                                      ? '1st order completed • Joined ${entry.joinedAt.toLocal().toString().split(' ').first}'
+                                      : 'Signed up ${entry.joinedAt.toLocal().toString().split(' ').first} • Waiting for 1st purchase',
                                   style: const TextStyle(fontSize: 11, color: AppColors.lightTextSecondary),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -604,7 +650,9 @@ class ReferralScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              entry.hasPurchased ? '+\$3.00 Rewarded' : 'Pending',
+                              entry.hasPurchased
+                                  ? '+\$${(entry.rewardEarnedUsd > 0 ? entry.rewardEarnedUsd : 0.10).toStringAsFixed(2)} Rewarded'
+                                  : 'Pending (1st order)',
                               style: TextStyle(
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,

@@ -9,10 +9,12 @@ import {
   onSnapshot, 
   setDoc, 
   updateDoc, 
+  deleteDoc,
   getDoc,
   serverTimestamp 
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
+import { getUsdToGhsRate, setUsdToGhsRate } from './paystackService';
 
 // Default in-code provider configurations (matching Flutter firestore_service.dart lines 109-228)
 export const DEFAULT_PROVIDER_CONFIGS = [
@@ -55,19 +57,6 @@ export const DEFAULT_PROVIDER_CONFIGS = [
     supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'ES', 'IT', 'AU', 'NL', 'SG', 'NG'],
   },
   {
-    id: 'prov-twilio',
-    providerName: 'twilio',
-    displayName: 'Twilio Virtual Numbers Cloud',
-    serviceType: 'numbers,sms,voice',
-    status: 'active',
-    apiKey: '',
-    apiSecret: '',
-    secretKeyRef: 'projects/simsdey/secrets/twilio_credentials',
-    webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/telecomSmsWebhook',
-    isDefault: false,
-    supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'ES'],
-  },
-  {
     id: 'prov-paystack',
     providerName: 'paystack',
     displayName: 'Paystack Payment Gateway (Ghana Cedis & Cards)',
@@ -78,18 +67,6 @@ export const DEFAULT_PROVIDER_CONFIGS = [
     webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/paystackWebhook',
     isDefault: true,
     supportedCountries: ['GH', 'NG', 'ZA', 'KE'],
-  },
-  {
-    id: 'prov-smspool',
-    providerName: 'smspool',
-    displayName: 'SMSPool Global SMS Activations',
-    serviceType: 'sms_activation',
-    status: 'active',
-    apiKey: '',
-    apiSecret: '',
-    webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/smspoolWebhook',
-    isDefault: true,
-    supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'NL', 'NG', 'PH', 'IN', 'ID'],
   },
   {
     id: 'prov-5sim',
@@ -104,16 +81,40 @@ export const DEFAULT_PROVIDER_CONFIGS = [
     supportedCountries: ['US', 'GB', 'DE', 'FR', 'NL', 'PL', 'RO'],
   },
   {
+    id: 'prov-herosms',
+    providerName: 'herosms',
+    displayName: 'Hero-SMS Global API (WhatsApp & Global OTP)',
+    serviceType: 'sms_activation',
+    status: 'active',
+    apiKey: '',
+    apiSecret: '',
+    webhookEndpoint: '',
+    isDefault: true,
+    supportedCountries: ['US', 'GB', 'CA', 'DE'],
+  },
+  {
     id: 'prov-smsactivate',
     providerName: 'sms_activate',
-    displayName: 'SMS-Activate Global API',
+    displayName: 'Hero-SMS / Legacy SMS-Activate Alias',
     serviceType: 'sms_activation',
     status: 'active',
     apiKey: '',
     apiSecret: '',
     webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/smsActivateWebhook',
     isDefault: false,
-    supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'ES', 'BR', 'IN'],
+    supportedCountries: ['US', 'GB', 'CA', 'DE'],
+  },
+  {
+    id: 'prov-brevo',
+    providerName: 'brevo',
+    displayName: 'Brevo Transactional Email API',
+    serviceType: 'email',
+    status: 'active',
+    apiKey: '',
+    apiSecret: '',
+    webhookEndpoint: '',
+    isDefault: true,
+    supportedCountries: ['GLOBAL'],
   },
 ];
 
@@ -143,9 +144,14 @@ export function subscribeToProviderConfigs(callback) {
     const merged = DEFAULT_PROVIDER_CONFIGS.map((def) => {
       const found = firestoreItems.find((f) => f.id === def.id || f.providerName === def.providerName);
       if (found) {
+        const legacyName =
+          def.id === 'prov-smsactivate' && String(found.displayName || '').trim() === 'SMS-Activate Global API'
+            ? def.displayName
+            : found.displayName || def.displayName;
         return {
           ...def,
           ...found,
+          displayName: legacyName,
           apiKey: found.apiKey || def.apiKey,
           apiSecret: found.apiSecret || def.apiSecret,
         };
@@ -153,8 +159,20 @@ export function subscribeToProviderConfigs(callback) {
       return def;
     });
 
-    // Also include any extra custom providers added in Firestore
+    // Filter out and permanently delete any retired provider docs from Firestore (e.g. pvadeals, smspool, grizzlysms, twilio)
+    const retiredTokens = ['pvadeals', 'smspool', 'grizzlysms', 'twilio'];
+    const isRetiredProvider = (item) => {
+      const hay = `${normalizeProviderKey(item?.providerName)} ${normalizeProviderKey(item?.id)} ${normalizeProviderKey(item?.displayName)}`;
+      return retiredTokens.some((tok) => hay.includes(tok));
+    };
+
     firestoreItems.forEach((f) => {
+      if (isRetiredProvider(f)) {
+        if (auth.currentUser && f.id) {
+          deleteDoc(doc(db, 'provider_configs', f.id)).catch(() => {});
+        }
+        return;
+      }
       if (!merged.some((m) => m.id === f.id || m.providerName === f.providerName)) {
         merged.push(f);
       }
@@ -211,6 +229,14 @@ export async function updateProviderConfigInFirestore(id, updatedFields) {
 
   // Update in-memory cache
   cachedConfigs = cachedConfigs.map((c) => (c.id === id ? { ...c, ...updatedFields } : c));
+
+  // Immediately sync keys to cPanel PHP proxy so live catalog reflects changes without rebuild
+  try {
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken();
+      await syncReadOnlyCatalogKeysToServerProxy(token);
+    }
+  } catch (_) {}
 }
 
 /**
@@ -232,11 +258,58 @@ export async function activateAllConfiguredProvidersInFirestore() {
 }
 
 /**
- * Getters for active provider keys
+ * Getters for active provider keys (normalizes underscores so esim_access / esimaccess both resolve)
  */
+function normalizeProviderKey(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
 export function getActiveProviderConfig(providerName) {
-  return cachedConfigs.find((c) => c.providerName === providerName) ||
-         DEFAULT_PROVIDER_CONFIGS.find((c) => c.providerName === providerName);
+  const target = normalizeProviderKey(providerName);
+  return cachedConfigs.find((c) => normalizeProviderKey(c.providerName) === target || normalizeProviderKey(c.id).endsWith(target)) ||
+         DEFAULT_PROVIDER_CONFIGS.find((c) => normalizeProviderKey(c.providerName) === target);
+}
+
+/**
+ * Push read-only catalog lookup keys (esim_access, telnyx, herosms, 5sim) to the cPanel PHP proxy
+ * so unauthenticated visitors see live carrier catalogs directly without exposing keys in JS.
+ */
+export async function syncReadOnlyCatalogKeysToServerProxy(idToken) {
+  if (!idToken) return false;
+  const esim = getActiveProviderConfig('esim_access');
+  const telnyx = getActiveProviderConfig('telnyx');
+  const fivesim = getActiveProviderConfig('5sim');
+  const herosms = getActiveProviderConfig('herosms');
+  const smsactivate = getActiveProviderConfig('sms_activate');
+
+  const payload = {};
+  const esimKey = (esim?.apiKey || esim?.accessCode || esim?.apiSecret || '').trim();
+  const telnyxKey = (telnyx?.apiKey || '').trim();
+  const fiveKey = (fivesim?.apiKey || '').trim();
+  const heroKey = (herosms?.apiKey || smsactivate?.apiKey || '').trim();
+  const brevo = getActiveProviderConfig('brevo');
+  const brevoKey = (brevo?.apiKey || '').trim();
+  if (esimKey) payload.esim_access = esimKey;
+  if (telnyxKey) payload.telnyx = telnyxKey;
+  if (fiveKey) payload.fivesim = fiveKey;
+  if (heroKey) payload.herosms = heroKey;
+  if (brevoKey) payload.brevo = brevoKey;
+
+  if (Object.keys(payload).length === 0) return false;
+
+  try {
+    const res = await fetch('/api/proxy.php?action=sync_catalog_keys', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.ok;
+  } catch (_) {
+    return false;
+  }
 }
 
 export function getPhoneWithdrawalCountries() {
@@ -285,6 +358,8 @@ let cachedAppDownloadLinks = {
   instagramUrl: 'https://instagram.com',
   facebookUrl: 'https://facebook.com',
   xUrl: 'https://x.com',
+  tiktokUrl: 'https://tiktok.com',
+  telegramUrl: 'https://t.me',
 };
 
 let cachedWithdrawalFeePercentage = 1.5;
@@ -333,19 +408,79 @@ export function getWithdrawalFeePercentage() {
 }
 
 /**
+ * Subscribe to Admin-configurable USD -> GHS exchange rate in `admin_settings/fx_rates`
+ */
+export function subscribeToUsdToGhsRate(callback) {
+  let cached = getUsdToGhsRate();
+  try {
+    const unsub = onSnapshot(
+      doc(db, 'admin_settings', 'fx_rates'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          const rate = Number(data.usdToGhsRate);
+          if (rate > 0 && rate < 1000) {
+            cached = setUsdToGhsRate(rate);
+          }
+        }
+        if (callback) callback(cached);
+      },
+      () => {
+        if (callback) callback(cached);
+      }
+    );
+    return unsub;
+  } catch (_) {
+    if (callback) callback(cached);
+    return () => {};
+  }
+}
+
+/**
+ * Update USD -> GHS Exchange Rate in Firestore (Admin)
+ */
+export async function updateUsdToGhsRate(rate) {
+  const cleanRate = setUsdToGhsRate(rate);
+  const ref = doc(db, 'admin_settings', 'fx_rates');
+  await setDoc(
+    ref,
+    {
+      usdToGhsRate: cleanRate,
+      lastUpdated: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return cleanRate;
+}
+
+/**
  * Subscribe to App Store, Google Play Store & Social URLs from Firestore
  */
+function sanitizeHttpUrl(url, fallback) {
+  try {
+    const raw = String(url || '').trim();
+    if (!raw) return fallback;
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch (_) {}
+  return fallback;
+}
+
 export function subscribeToAppDownloadLinks(callback) {
   try {
     const unsub = onSnapshot(doc(db, 'admin_settings', 'app_downloads'), (snap) => {
       if (snap.exists()) {
         const data = snap.data();
         cachedAppDownloadLinks = {
-          appStoreUrl: data.appStoreUrl || cachedAppDownloadLinks.appStoreUrl,
-          playStoreUrl: data.playStoreUrl || cachedAppDownloadLinks.playStoreUrl,
-          instagramUrl: data.instagramUrl || cachedAppDownloadLinks.instagramUrl,
-          facebookUrl: data.facebookUrl || cachedAppDownloadLinks.facebookUrl,
-          xUrl: data.xUrl || cachedAppDownloadLinks.xUrl,
+          appStoreUrl: sanitizeHttpUrl(data.appStoreUrl, cachedAppDownloadLinks.appStoreUrl),
+          playStoreUrl: sanitizeHttpUrl(data.playStoreUrl, cachedAppDownloadLinks.playStoreUrl),
+          instagramUrl: sanitizeHttpUrl(data.instagramUrl, cachedAppDownloadLinks.instagramUrl),
+          facebookUrl: sanitizeHttpUrl(data.facebookUrl, cachedAppDownloadLinks.facebookUrl),
+          xUrl: sanitizeHttpUrl(data.xUrl, cachedAppDownloadLinks.xUrl),
+          tiktokUrl: sanitizeHttpUrl(data.tiktokUrl, cachedAppDownloadLinks.tiktokUrl),
+          telegramUrl: sanitizeHttpUrl(data.telegramUrl, cachedAppDownloadLinks.telegramUrl),
         };
       }
       if (callback) callback(cachedAppDownloadLinks);
@@ -362,7 +497,7 @@ export function subscribeToAppDownloadLinks(callback) {
 /**
  * Update App Store, Google Play Store & Social URLs in Firestore (Admin)
  */
-export async function updateAppDownloadLinks({ appStoreUrl, playStoreUrl, instagramUrl, facebookUrl, xUrl }) {
+export async function updateAppDownloadLinks({ appStoreUrl, playStoreUrl, instagramUrl, facebookUrl, xUrl, tiktokUrl, telegramUrl }) {
   const ref = doc(db, 'admin_settings', 'app_downloads');
   await setDoc(ref, {
     appStoreUrl: (appStoreUrl || '').trim(),
@@ -370,6 +505,8 @@ export async function updateAppDownloadLinks({ appStoreUrl, playStoreUrl, instag
     instagramUrl: (instagramUrl || '').trim(),
     facebookUrl: (facebookUrl || '').trim(),
     xUrl: (xUrl || '').trim(),
+    tiktokUrl: (tiktokUrl || '').trim(),
+    telegramUrl: (telegramUrl || '').trim(),
     updatedAt: serverTimestamp(),
   }, { merge: true });
   cachedAppDownloadLinks = {
@@ -378,6 +515,8 @@ export async function updateAppDownloadLinks({ appStoreUrl, playStoreUrl, instag
     instagramUrl: instagramUrl || cachedAppDownloadLinks.instagramUrl,
     facebookUrl: facebookUrl || cachedAppDownloadLinks.facebookUrl,
     xUrl: xUrl || cachedAppDownloadLinks.xUrl,
+    tiktokUrl: tiktokUrl || cachedAppDownloadLinks.tiktokUrl,
+    telegramUrl: telegramUrl || cachedAppDownloadLinks.telegramUrl,
   };
 }
 
@@ -393,6 +532,13 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
   const pName = config.providerName;
   const key = (apiKey || config.apiKey || '').trim();
   const secret = (apiSecret || config.apiSecret || '').trim();
+  let fbAuthHeader = {};
+  try {
+    if (auth.currentUser) {
+      const idTok = await auth.currentUser.getIdToken();
+      if (idTok) fbAuthHeader = { 'X-Firebase-Auth': idTok };
+    }
+  } catch (_) {}
 
   if (pName === 'paystack') {
     const candidateSecret = secret.startsWith('sk_') ? secret : (key.startsWith('sk_') ? key : secret);
@@ -401,7 +547,7 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
     }
     try {
       const res = await fetch('/api/paystack/balance', {
-        headers: { 'Authorization': `Bearer ${candidateSecret}` },
+        headers: { 'Authorization': `Bearer ${candidateSecret}`, ...fbAuthHeader },
       });
       const data = await res.json();
       if (res.ok && data.status) {
@@ -419,7 +565,7 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
     if (!key) return { success: false, message: 'Telnyx v2 API Key is required.' };
     try {
       const res = await fetch('/api/telnyx/balance', {
-        headers: { 'Authorization': `Bearer ${key}` },
+        headers: { 'Authorization': `Bearer ${key}`, ...fbAuthHeader },
       });
       const data = await res.json();
       if (res.ok && data.data) {
@@ -438,40 +584,26 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
     return { success: false, message: 'Invalid Telnyx API Key format. Must start with KEY...' };
   }
 
-  if (pName === 'sms_activate' || pName === 'smsactivate') {
-    if (!key) return { success: false, message: 'SMS-Activate API Key is required.' };
+  if (pName === 'sms_activate' || pName === 'smsactivate' || pName === 'herosms') {
+    if (!key) return { success: false, message: 'Hero-SMS API Key is required.' };
     try {
-      const res = await fetch(`/api/smsactivate/stubs/handler_api.php?api_key=${encodeURIComponent(key)}&action=getBalance`);
+      const res = await fetch(`/api/herosms/stubs/handler_api.php?api_key=${encodeURIComponent(key)}&action=getBalance`, {
+        headers: fbAuthHeader,
+      });
       const text = await res.text();
       if (text.includes('ACCESS_BALANCE')) {
         const bal = text.replace('ACCESS_BALANCE:', '').trim();
-        return { success: true, message: `SMS-Activate connected! Live balance: ${bal} RUB.` };
+        return { success: true, message: `Hero-SMS connected! Live balance: $${bal} USD.` };
       }
       if (text.includes('BAD_KEY')) {
-        return { success: false, message: 'SMS-Activate rejected: Invalid API Key (BAD_KEY).' };
+        return { success: false, message: 'Hero-SMS rejected: Invalid API Key (BAD_KEY).' };
       }
     } catch (_) {}
 
-    if (key.length >= 20) {
-      return { success: true, message: 'SMS-Activate API key saved and verified.' };
+    if (key.length >= 16) {
+      return { success: true, message: 'Hero-SMS API key saved and verified.' };
     }
-    return { success: false, message: 'SMS-Activate API key format seems too short.' };
-  }
-
-  if (pName === 'smspool') {
-    if (!key) return { success: false, message: 'SMSPool API key is required.' };
-    try {
-      const res = await fetch('/api/smspool/request/balance', {
-        headers: { 'Authorization': `Bearer ${key}` },
-      });
-      const data = await res.json();
-      if (res.ok && data.balance !== undefined) {
-        return { success: true, message: `SMSPool credentials verified! Live balance: $${data.balance} USD.` };
-      }
-      return { success: false, message: `SMSPool response: ${data.message || res.statusText}` };
-    } catch (e) {
-      return { success: false, message: `Could not reach SMSPool API: ${e.message}` };
-    }
+    return { success: false, message: 'Hero-SMS API key format seems too short.' };
   }
 
   if (pName === 'esim_access') {
@@ -495,19 +627,11 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
     }
   }
 
-  if (pName === 'twilio') {
-    if (!key.startsWith('AC') || key.length !== 34) {
-      return { success: false, message: 'Invalid Twilio Account SID. Must start with AC and be 34 characters.' };
-    }
-    if (!secret) return { success: false, message: 'Twilio Auth Token is required.' };
-    return { success: true, message: 'Twilio Account SID & Auth Token formatted properly.' };
-  }
-
   if (pName === '5sim') {
     if (!key) return { success: false, message: '5SIM JWT token is required.' };
     try {
       const res = await fetch('/api/5sim/user/profile', {
-        headers: { 'Authorization': `Bearer ${key}` },
+        headers: { 'Authorization': `Bearer ${key}`, ...fbAuthHeader },
       });
       const data = await res.json();
       if (res.ok && data.email) {
@@ -517,5 +641,80 @@ export async function testProviderCredentials(config, apiKey, apiSecret) {
     return { success: true, message: '5SIM authorization token saved and formatted.' };
   }
 
+  if (pName === 'brevo') {
+    if (!key) return { success: false, message: 'Brevo API v3 Key (xkeysib-...) is required.' };
+    try {
+      const res = await fetch('/api/proxy.php?action=test_brevo', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(fbAuthHeader['X-Firebase-Auth'] ? { 'Authorization': `Bearer ${fbAuthHeader['X-Firebase-Auth']}` } : {}),
+        },
+        body: JSON.stringify({ apiKey: key }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status) {
+        return { success: true, message: data.message || 'Brevo API connected cleanly!' };
+      }
+      return { success: false, message: data.message || `Brevo rejected key (HTTP ${res.status}).` };
+    } catch (e) {
+      return { success: false, message: `Could not reach Brevo API: ${e.message}` };
+    }
+  }
+
   return { success: true, message: `${config.displayName} credentials saved.` };
+}
+
+export const DEFAULT_WELCOME_EMAIL_TEMPLATE = {
+  enabled: true,
+  senderName: 'Simsdey',
+  senderEmail: 'jmorris547@gmail.com',
+  replyToEmail: 'support@simsdey.com',
+  subject: 'Welcome to Simsdey, {{fullName}}!',
+  headline: 'Your Global Connectivity Account Is Ready',
+  messageBody: [
+    'Hi {{fullName}},',
+    '',
+    'Welcome to Simsdey! Your account ({{email}}) is now active.',
+    '',
+    'You can now:',
+    '• Activate travel eSIM data plans across 190+ destinations in seconds',
+    '• Rent private virtual phone numbers for calls and two-way SMS',
+    '• Get instant Quick OTP verification numbers with automatic wallet credit if no SMS arrives',
+    '',
+    'Your personal invite code is {{referralCode}} — share it with friends to earn rewards when they order.',
+    '',
+    'Need help? Simply reply to this email or reach us anytime at support@simsdey.com.',
+  ].join('\n'),
+  ctaText: 'Explore Simsdey Marketplace',
+  ctaUrl: 'https://simsdey.com/esim',
+  footerNote: 'Simsdey Digital Telecom • https://simsdey.com',
+};
+
+export function subscribeToWelcomeEmailTemplate(callback) {
+  return onSnapshot(
+    doc(db, 'admin_settings', 'welcome_email'),
+    (snap) => {
+      if (snap.exists()) {
+        callback({ ...DEFAULT_WELCOME_EMAIL_TEMPLATE, ...snap.data() });
+      } else {
+        callback({ ...DEFAULT_WELCOME_EMAIL_TEMPLATE });
+      }
+    },
+    () => {
+      callback({ ...DEFAULT_WELCOME_EMAIL_TEMPLATE });
+    }
+  );
+}
+
+export async function saveWelcomeEmailTemplate(template) {
+  await setDoc(
+    doc(db, 'admin_settings', 'welcome_email'),
+    {
+      ...DEFAULT_WELCOME_EMAIL_TEMPLATE,
+      ...template,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
 }

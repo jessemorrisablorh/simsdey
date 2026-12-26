@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/providers/currency_provider.dart';
+import '../../../core/services/telecom_service.dart';
+import '../../../core/services/telnyx_voip_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/country_flag_avatar.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/status_badge.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../models/phone_number_model.dart';
 import '../providers/numbers_provider.dart';
+import '../widgets/talk_text_pack_sheet.dart';
 
 class MyNumbersScreen extends ConsumerWidget {
   const MyNumbersScreen({super.key});
@@ -30,6 +34,11 @@ class MyNumbersScreen extends ConsumerWidget {
               )
             : null,
         actions: [
+          TextButton.icon(
+            onPressed: () => TalkTextPackSheet.show(context),
+            icon: const Icon(Icons.bolt_rounded, size: 18),
+            label: const Text('Boost', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
           TextButton.icon(
             onPressed: () => context.push('/number-store'),
             icon: const Icon(Icons.add_call, size: 18),
@@ -141,10 +150,12 @@ class MyNumbersScreen extends ConsumerWidget {
                   showDot: false,
                 ),
                 StatusBadge(
-                  label: number.supportsVoice ? 'Voice Supported' : 'No Voice',
-                  color: number.supportsVoice
-                      ? AppColors.success
-                      : AppColors.error,
+                  label: number.supportsVoice
+                      ? (number.usesCallForwarding
+                          ? 'Forwarding: ${number.forwardingNumber}'
+                          : 'Voice Ready (In-App)')
+                      : 'No Voice',
+                  color: number.supportsVoice ? AppColors.success : AppColors.error,
                   showDot: false,
                 ),
                 StatusBadge(
@@ -153,6 +164,12 @@ class MyNumbersScreen extends ConsumerWidget {
                   color: AppColors.info,
                   showDot: false,
                 ),
+                if (number.includedVoiceMinutes > 0 || number.includedSmsCount > 0)
+                  StatusBadge(
+                    label: '${number.remainingVoiceMinutes}m Call • ${number.remainingSmsCount} SMS Free',
+                    color: AppColors.primary,
+                    showDot: false,
+                  ),
               ],
             ),
             const SizedBox(height: 14),
@@ -218,7 +235,7 @@ class MyNumbersScreen extends ConsumerWidget {
                     child: OutlinedButton.icon(
                       onPressed: () => context.go('/sms'),
                       icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                      label: const Text('Messages'),
+                      label: const Text('Messages', overflow: TextOverflow.ellipsis),
                     ),
                   ),
                 if (number.supportsSms && number.supportsVoice)
@@ -226,16 +243,200 @@ class MyNumbersScreen extends ConsumerWidget {
                 if (number.supportsVoice)
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => context.push('/dialpad'),
-                      icon: const Icon(Icons.phone_outlined, size: 18),
-                      label: const Text('Dialer'),
+                      onPressed: () {
+                        context.push(
+                          '/dialpad?fromNumber=${Uri.encodeComponent(number.phoneNumber)}',
+                        );
+                      },
+                      icon: const Icon(Icons.call_rounded, size: 18),
+                      label: const Text('Call', overflow: TextOverflow.ellipsis),
                     ),
                   ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: TextButton.icon(
+                    onPressed: () => _showRoutingSheet(context, ref, number),
+                    icon: const Icon(Icons.alt_route_rounded, size: 16),
+                    label: const Text('Call Routing', overflow: TextOverflow.ellipsis),
+                  ),
+                ),
+                Expanded(
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: AppColors.error),
+                    onPressed: () => _confirmRelease(context, ref, number),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                    label: const Text('Release Line', overflow: TextOverflow.ellipsis),
+                  ),
+                ),
               ],
             ),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _showRoutingSheet(
+    BuildContext context,
+    WidgetRef ref,
+    RentedNumber number,
+  ) async {
+    final fwdController = TextEditingController(text: number.forwardingNumber ?? '');
+    bool useInAppVoip = !number.usesCallForwarding;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Inbound Call Routing (${number.phoneNumber})',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 8),
+                    RadioGroup<bool>(
+                      groupValue: useInAppVoip,
+                      onChanged: (v) {
+                        if (v != null) setSheetState(() => useInAppVoip = v);
+                      },
+                      child: const Column(
+                        children: [
+                          RadioListTile<bool>(
+                            value: true,
+                            title: Text('Answer Inside Simsdey App (VoIP)', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                            subtitle: Text('Rings directly inside this app over Wi-Fi or mobile data.', style: TextStyle(fontSize: 12)),
+                          ),
+                          RadioListTile<bool>(
+                            value: false,
+                            title: Text('Forward to Phone Number', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                            subtitle: Text('Forwards incoming calls directly to another phone number (US/CA supported).', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (!useInAppVoip) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: fwdController,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Forwarding Number (E.164)',
+                          hintText: '+14155551234',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () async {
+                        final rawFwd = fwdController.text.trim();
+                        final cleanFwd = (!useInAppVoip && rawFwd.isNotEmpty)
+                            ? TelnyxTelecomProvider.normalizePhoneE164(rawFwd)
+                            : '';
+                        if (!useInAppVoip && cleanFwd.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please enter a valid forwarding number.')),
+                          );
+                          return;
+                        }
+                        final user = ref.read(currentUserProvider);
+                        final sipUser = useInAppVoip
+                            ? (TelnyxVoipService.instance.sipUsername ??
+                                number.sipUsername ??
+                                user?.id ??
+                                '')
+                            : '';
+                        await ref.read(numbersControllerProvider.notifier).updateNumberRouting(
+                              numberId: number.id,
+                              sipUsername: useInAppVoip ? sipUser : '',
+                              forwardingNumber: cleanFwd,
+                            );
+                        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              backgroundColor: AppColors.success,
+                              content: Text(
+                                useInAppVoip
+                                    ? 'Inbound calls will ring inside the Simsdey App.'
+                                    : 'Inbound calls forwarded to $cleanFwd.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      child: const Text('Save Routing'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    fwdController.dispose();
+  }
+
+  Future<void> _confirmRelease(
+    BuildContext context,
+    WidgetRef ref,
+    RentedNumber number,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Release Virtual Number?'),
+        content: SingleChildScrollView(
+          child: Text(
+            'Release ${number.phoneNumber}? Auto-renewal will stop and this line will be deactivated immediately.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Release'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final ok = await ref.read(numbersControllerProvider.notifier).releaseNumber(number);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: ok ? AppColors.success : AppColors.error,
+          content: Text(
+            ok
+                ? '${number.phoneNumber} has been released.'
+                : 'Unable to release ${number.phoneNumber}. Please try again.',
+          ),
+        ),
+      );
+    }
   }
 }

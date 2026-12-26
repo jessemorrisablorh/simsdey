@@ -50,6 +50,7 @@ class DefaultFirebaseOptions {
     projectId: 'simsdey',
     authDomain: 'simsdey.firebaseapp.com',
     storageBucket: 'simsdey.firebasestorage.app',
+    measurementId: 'G-5G44S416HZ',
   );
 
   static const FirebaseOptions android = FirebaseOptions(

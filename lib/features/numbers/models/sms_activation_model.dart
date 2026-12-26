@@ -265,6 +265,7 @@ class SmsActivationPrice {
   final double retailPriceGhs; // converted to Ghanaian Cedis
   final int stockCount;
   final double successRate;
+  final bool purchasable;
 
   const SmsActivationPrice({
     required this.serviceId,
@@ -277,6 +278,7 @@ class SmsActivationPrice {
     required this.retailPriceGhs,
     required this.stockCount,
     this.successRate = 0.98,
+    this.purchasable = true,
   });
 }
 
@@ -388,7 +390,7 @@ class SmsActivationOrder {
       countryCode: map['countryCode'] as String? ?? 'US',
       countryName: map['countryName'] as String? ?? 'United States',
       phoneNumber: map['phoneNumber'] as String? ?? '',
-      supplierId: map['supplierId'] as String? ?? 'smspool',
+      supplierId: map['supplierId'] as String? ?? 'herosms',
       supplierOrderId: map['supplierOrderId'] as String? ?? '',
       smsCode: map['smsCode'] as String?,
       fullSmsText: map['fullSmsText'] as String?,

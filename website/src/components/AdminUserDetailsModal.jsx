@@ -101,8 +101,8 @@ export default function AdminUserDetailsModal({ user, onClose, onUserUpdated }) 
       setEsims(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, () => {});
 
-    // 4. Rented Numbers
-    const qNumbers = query(collection(db, 'rented_numbers'), where('userId', '==', userId));
+    // 4. Rented Numbers (Firestore collection: phone_numbers)
+    const qNumbers = query(collection(db, 'phone_numbers'), where('userId', '==', userId));
     const unsubNumbers = onSnapshot(qNumbers, (snap) => {
       setNumbers(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, () => {});
@@ -113,8 +113,8 @@ export default function AdminUserDetailsModal({ user, onClose, onUserUpdated }) 
       setActivations(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, () => {});
 
-    // 6. Call Records
-    const qCalls = query(collection(db, 'call_records'), where('userId', '==', userId));
+    // 6. Call Records (Firestore collection: calls)
+    const qCalls = query(collection(db, 'calls'), where('userId', '==', userId));
     const unsubCalls = onSnapshot(qCalls, (snap) => {
       setCalls(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, () => {});
@@ -660,7 +660,7 @@ export default function AdminUserDetailsModal({ user, onClose, onUserUpdated }) 
                             {n.status || 'Active'}
                           </span>
                           <span className="text-[10px] text-slate-400 block mt-1 font-mono">
-                            ${Number(n.monthlyPrice || 3.99).toFixed(2)}/mo
+                            ${Number(n.monthlyPrice || 4.99).toFixed(2)}/mo
                           </span>
                         </div>
                       </div>

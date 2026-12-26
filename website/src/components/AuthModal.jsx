@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { 
   X, 
   Mail, 
@@ -31,6 +31,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
   const [primaryCountry, setPrimaryCountry] = useState('US');
   const [referralCode, setReferralCode] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -41,8 +42,28 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
     setIsRegister(initialMode === 'register');
     setIsForgotPassword(false);
     setResetSuccess(false);
+    setAcceptedTerms(false);
     setError('');
+    if (isOpen) {
+      try {
+        const pendingRef =
+          sessionStorage.getItem('simsdey_pending_ref') ||
+          localStorage.getItem('simsdey_pending_ref');
+        if (pendingRef && !pendingRef.toLowerCase().startsWith('pstk_')) {
+          setReferralCode(pendingRef.toUpperCase());
+        }
+      } catch (_) {}
+    }
   }, [isOpen, initialMode]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -58,21 +79,36 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
         setResetSuccess(true);
       } else if (isRegister) {
         if (!fullName.trim()) throw new Error('Please enter your full name');
+        if (!password || password.length < 8) {
+          throw new Error('Password must be at least 8 characters long.');
+        }
+        if (!acceptedTerms) {
+          throw new Error('Please accept the Terms & Conditions and Privacy Policy to continue.');
+        }
         await register(email, password, fullName, referralCode, primaryCountry);
         onClose();
       } else {
         const cred = await login(email, password);
-        // Automatically redirect admin to admin dashboard by default
-        let isAdmin = cred.user.email?.toLowerCase().includes('admin');
+        // Redirect verified admins/superAdmins strictly based on Firestore role or custom claim
+        let isAdminUser = false;
         try {
-          const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
-          if (userSnap.exists() && userSnap.data()?.role === 'admin') {
-            isAdmin = true;
+          const tokenRes = await cred.user.getIdTokenResult();
+          const claimRole = String(tokenRes?.claims?.role || '').toLowerCase().trim();
+          if (claimRole === 'admin' || claimRole === 'superadmin') {
+            isAdminUser = true;
+          } else {
+            const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+            const data = userSnap.exists() ? userSnap.data() : {};
+            const docRole = String(data?.role || '').toLowerCase().trim();
+            isAdminUser =
+              docRole === 'admin' ||
+              docRole === 'superadmin' ||
+              data?.isAdmin === true;
           }
         } catch (_) {}
 
         onClose();
-        if (isAdmin) {
+        if (isAdminUser) {
           navigate('/admin');
         }
       }
@@ -85,13 +121,24 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-      <div className="bg-obsidian-card border border-obsidian-border rounded-3xl max-w-md w-full p-6 sm:p-8 relative shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-modal-heading"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-obsidian-card border border-obsidian-border rounded-3xl max-w-md w-full p-6 sm:p-8 relative shadow-2xl max-h-[90vh] overflow-y-auto"
+      >
         
         {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-obsidian-border transition-colors"
+          aria-label="Close sign in modal"
+          className="absolute top-5 right-5 p-2 rounded-xl text-slate-300 hover:text-white hover:bg-obsidian-border transition-colors"
         >
           <X className="w-5 h-5" />
         </button>
@@ -100,12 +147,12 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
         <div className="text-center mb-6">
           <div className="w-12 h-12 rounded-2xl bg-brand-500/10 border border-brand-500/30 flex items-center justify-center mx-auto mb-3 shadow-lg shadow-brand-500/10">
             {isForgotPassword ? (
-              <KeyRound className="w-6 h-6 text-brand-400" />
+              <KeyRound className="w-6 h-6 text-brand-400" aria-hidden="true" />
             ) : (
-              <img src="/logo.png" alt="Simsdey" className="w-8 h-8 rounded-lg" />
+              <img src="/logo.png" alt="Simsdey logo" className="w-8 h-8 rounded-lg" />
             )}
           </div>
-          <h3 className="font-display font-extrabold text-2xl text-white">
+          <h3 id="auth-modal-heading" className="font-display font-extrabold text-2xl text-white">
             {isForgotPassword
               ? 'Reset Password'
               : isRegister
@@ -158,32 +205,34 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {isRegister && !isForgotPassword && (
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Full Name</label>
+                <label htmlFor="auth-full-name" className="block text-xs font-semibold text-slate-200 mb-1.5">Full Name</label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" aria-hidden="true" />
                   <input
+                    id="auth-full-name"
                     type="text"
                     required
                     placeholder="e.g. Alex Traveler"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-500 focus:border-brand-500 focus:outline-none transition-colors"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-400 focus:border-brand-500 focus:outline-none transition-colors"
                   />
                 </div>
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Email Address</label>
+              <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-200 mb-1.5">Email Address</label>
               <div className="relative">
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" aria-hidden="true" />
                 <input
+                  id="auth-email"
                   type="email"
                   required
                   placeholder="you@domain.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-500 focus:border-brand-500 focus:outline-none transition-colors"
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-400 focus:border-brand-500 focus:outline-none transition-colors"
                 />
               </div>
             </div>
@@ -191,7 +240,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
             {!isForgotPassword && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-slate-300">Password</label>
+                  <label htmlFor="auth-password" className="text-xs font-semibold text-slate-200">Password</label>
                   {!isRegister && (
                     <button
                       type="button"
@@ -207,14 +256,15 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
                   )}
                 </div>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" aria-hidden="true" />
                   <input
+                    id="auth-password"
                     type={showPassword ? 'text' : 'password'}
                     required
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-11 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-500 focus:border-brand-500 focus:outline-none transition-colors"
+                    className="w-full pl-10 pr-11 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-400 focus:border-brand-500 focus:outline-none transition-colors"
                   />
                   <button
                     type="button"
@@ -230,12 +280,13 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
 
             {isRegister && !isForgotPassword && (
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                <label htmlFor="auth-country" className="block text-xs font-semibold text-slate-200 mb-1.5">
                   Primary Country of Residence
                 </label>
                 <div className="relative">
-                  <Globe className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
+                  <Globe className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" aria-hidden="true" />
                   <select
+                    id="auth-country"
                     value={primaryCountry}
                     onChange={(e) => setPrimaryCountry(e.target.value)}
                     className="w-full pl-10 pr-10 py-3 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs focus:border-brand-500 focus:outline-none transition-colors appearance-none cursor-pointer"
@@ -253,19 +304,47 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login' }) {
 
             {isRegister && !isForgotPassword && (
               <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Referral Code (Optional - Get $3 Bonus)
+                <label htmlFor="auth-referral-code" className="block text-xs font-semibold text-slate-200 mb-1.5">
+                  Referral Code (Optional - $1.50 off $12+ eSIMs)
                 </label>
                 <div className="relative">
-                  <Gift className="w-4 h-4 text-brand-500 absolute left-3.5 top-3.5" />
+                  <Gift className="w-4 h-4 text-brand-500 absolute left-3.5 top-3.5" aria-hidden="true" />
                   <input
+                    id="auth-referral-code"
                     type="text"
                     placeholder="e.g. SIMS9821"
                     value={referralCode}
                     onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-brand-500/30 text-brand-400 text-xs placeholder:text-slate-500 focus:border-brand-500 focus:outline-none uppercase font-mono tracking-wider transition-colors"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-obsidian-bg border border-brand-500/30 text-brand-400 text-xs placeholder:text-slate-400 focus:border-brand-500 focus:outline-none uppercase font-mono tracking-wider transition-colors"
                   />
                 </div>
+              </div>
+            )}
+
+            {isRegister && !isForgotPassword && (
+              <div className="flex items-start gap-2.5 pt-1">
+                <input
+                  id="auth-accept-terms"
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => setAcceptedTerms(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-obsidian-border bg-obsidian-bg text-brand-500 focus:ring-brand-500 cursor-pointer shrink-0"
+                />
+                <label htmlFor="auth-accept-terms" className="text-[11px] text-slate-300 leading-relaxed cursor-pointer">
+                  I confirm I am at least 18 years old and agree to Simsdey&apos;s{' '}
+                  <Link to="/terms" onClick={onClose} className="text-brand-400 underline hover:text-brand-300">
+                    Terms &amp; Conditions
+                  </Link>
+                  ,{' '}
+                  <Link to="/privacy" onClick={onClose} className="text-brand-400 underline hover:text-brand-300">
+                    Privacy Policy
+                  </Link>
+                  , and{' '}
+                  <Link to="/refund-policy" onClick={onClose} className="text-brand-400 underline hover:text-brand-300">
+                    Refund Policy
+                  </Link>
+                  .
+                </label>
               </div>
             )}
 

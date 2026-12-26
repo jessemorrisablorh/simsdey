@@ -1,4 +1,14 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/telecom_constants.dart';
+
+DateTime _parseSmsDateTime(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value != null) {
+    return DateTime.tryParse(value.toString()) ?? DateTime.now();
+  }
+  return DateTime.now();
+}
 
 class Conversation {
   final String id;
@@ -31,9 +41,7 @@ class Conversation {
       contactNumber: map['contactNumber'] as String? ?? '',
       contactName: map['contactName'] as String? ?? '',
       lastMessageText: map['lastMessageText'] as String? ?? '',
-      lastMessageTimestamp: map['lastMessageTimestamp'] != null
-          ? DateTime.tryParse(map['lastMessageTimestamp'].toString()) ?? DateTime.now()
-          : DateTime.now(),
+      lastMessageTimestamp: _parseSmsDateTime(map['lastMessageTimestamp']),
       unreadCount: (map['unreadCount'] as num?)?.toInt() ?? 0,
       isMuted: map['isMuted'] as bool? ?? false,
     );
@@ -86,6 +94,7 @@ class SmsMessage {
   final String? externalMessageId;
   final String? errorMessage;
   final double cost;
+  final bool serverBilled;
 
   const SmsMessage({
     required this.id,
@@ -100,6 +109,7 @@ class SmsMessage {
     this.externalMessageId,
     this.errorMessage,
     this.cost = 0.02,
+    this.serverBilled = false,
   });
 
   bool get isOutbound => direction == CallDirection.outgoing;
@@ -120,9 +130,7 @@ class SmsMessage {
         (e) => e.name == map['direction'],
         orElse: () => CallDirection.incoming,
       ),
-      timestamp: map['timestamp'] != null
-          ? DateTime.tryParse(map['timestamp'].toString()) ?? DateTime.now()
-          : DateTime.now(),
+      timestamp: _parseSmsDateTime(map['timestamp']),
       externalMessageId: map['externalMessageId'] as String?,
       errorMessage: map['errorMessage'] as String?,
       cost: (map['cost'] as num?)?.toDouble() ?? 0.02,

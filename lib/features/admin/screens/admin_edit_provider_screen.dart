@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,10 +18,12 @@ class AdminEditProviderScreen extends ConsumerStatefulWidget {
   const AdminEditProviderScreen({super.key, required this.config});
 
   @override
-  ConsumerState<AdminEditProviderScreen> createState() => _AdminEditProviderScreenState();
+  ConsumerState<AdminEditProviderScreen> createState() =>
+      _AdminEditProviderScreenState();
 }
 
-class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScreen> {
+class _AdminEditProviderScreenState
+    extends ConsumerState<AdminEditProviderScreen> {
   late ProviderEnvStatus _selectedStatus;
   late bool _isDefault;
   late TextEditingController _keyController;
@@ -35,7 +39,9 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
   @override
   void initState() {
     super.initState();
-    _selectedStatus = (widget.config.apiKey.isNotEmpty && widget.config.status == ProviderEnvStatus.testing)
+    _selectedStatus =
+        (widget.config.apiKey.isNotEmpty &&
+            widget.config.status == ProviderEnvStatus.testing)
         ? ProviderEnvStatus.active
         : widget.config.status;
     _isDefault = widget.config.isDefault;
@@ -68,12 +74,64 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
     final token = _secretController.text.trim();
     final config = widget.config;
 
-    final isTwilio = config.providerName == 'twilio';
     final isTelnyx = config.providerName == 'telnyx';
     final isPaystack = config.providerName == 'paystack';
-    final isSmsPool = config.providerName == 'smspool';
     final is5Sim = config.providerName == '5sim';
-    final isSmsActivate = config.providerName == 'sms_activate' || config.providerName == 'smsactivate';
+    final isHeroSms =
+        config.providerName == 'herosms' ||
+        config.providerName == 'sms_activate' ||
+        config.providerName == 'smsactivate';
+
+    if (isHeroSms) {
+      if (sid.isEmpty) {
+        setState(() {
+          _isTesting = false;
+          _testSuccess = false;
+          _testResult = '${config.displayName} API key is required.';
+        });
+        return;
+      }
+      const host = 'https://hero-sms.com';
+      const cur = 'USD';
+      try {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 8);
+        final req = await client.getUrl(
+          Uri.parse(
+            '$host/stubs/handler_api.php?api_key=${Uri.encodeQueryComponent(sid)}&action=getBalance',
+          ),
+        );
+        final res = await req.close().timeout(const Duration(seconds: 8));
+        final body = (await res.transform(utf8.decoder).join()).trim();
+        client.close();
+        if (mounted) {
+          if (res.statusCode == 200 && body.startsWith('ACCESS_BALANCE:')) {
+            final bal = body.substring(15).trim();
+            setState(() {
+              _isTesting = false;
+              _testSuccess = true;
+              _selectedStatus = ProviderEnvStatus.active;
+              _testResult = 'Hero-SMS connected! Live balance: $bal $cur.';
+            });
+          } else {
+            setState(() {
+              _isTesting = false;
+              _testSuccess = false;
+              _testResult = 'Carrier rejected key: $body';
+            });
+          }
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _isTesting = false;
+            _testSuccess = false;
+            _testResult = 'Could not reach carrier API: $e';
+          });
+        }
+      }
+      return;
+    }
 
     if (isPaystack) {
       final result = await PaystackService.testCredentials(
@@ -101,32 +159,10 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
         _isTesting = false;
         _testSuccess = true;
         _selectedStatus = ProviderEnvStatus.active;
-        _testResult = 'Telnyx Wholesale API credentials valid. Armed for high-margin virtual numbers, SMS, and calls.';
+        _testResult =
+            'Telnyx Wholesale API credentials valid. Armed for high-margin virtual numbers, SMS, and calls.';
       });
-    } else if (isTwilio) {
-      if (!sid.startsWith('AC') || sid.length != 34) {
-        setState(() {
-          _isTesting = false;
-          _testSuccess = false;
-          _testResult = 'Invalid Twilio Account SID. Must start with AC and be 34 characters.';
-        });
-        return;
-      }
-      if (token.isEmpty) {
-        setState(() {
-          _isTesting = false;
-          _testSuccess = false;
-          _testResult = 'Twilio Auth Token is required.';
-        });
-        return;
-      }
-      setState(() {
-        _isTesting = false;
-        _testSuccess = true;
-        _selectedStatus = ProviderEnvStatus.active;
-        _testResult = 'Twilio credentials verified successfully! Live API connection ready.';
-      });
-    } else if (isSmsPool || is5Sim || isSmsActivate) {
+    } else if (is5Sim) {
       if (sid.isEmpty) {
         setState(() {
           _isTesting = false;
@@ -139,7 +175,8 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
         _isTesting = false;
         _testSuccess = true;
         _selectedStatus = ProviderEnvStatus.active;
-        _testResult = '${config.displayName} credentials formatted and supplier connection verified!';
+        _testResult =
+            '${config.displayName} credentials formatted and supplier connection verified!';
       });
     } else {
       if (sid.isEmpty) {
@@ -181,7 +218,9 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.primaryDark,
-          content: Text('${widget.config.displayName} credentials saved to Cloud Firestore and synced globally.'),
+          content: Text(
+            '${widget.config.displayName} credentials saved to Cloud Firestore and synced globally.',
+          ),
         ),
       );
     }
@@ -192,63 +231,60 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final config = widget.config;
 
-    final isTwilio = config.providerName == 'twilio';
     final isTelnyx = config.providerName == 'telnyx';
-    final isEsimAccess = config.providerName == 'esim_access' || config.providerName == 'esimaccess';
-    final isEsimGo = config.providerName == 'esim_go' || config.providerName == 'esimgo';
+    final isEsimAccess =
+        config.providerName == 'esim_access' ||
+        config.providerName == 'esimaccess';
+    final isEsimGo =
+        config.providerName == 'esim_go' || config.providerName == 'esimgo';
     final isPaystack = config.providerName == 'paystack';
-    final isSmsPool = config.providerName == 'smspool';
     final is5Sim = config.providerName == '5sim';
-    final isSmsActivate = config.providerName == 'sms_activate' || config.providerName == 'smsactivate';
+    final isHeroSms =
+        config.providerName == 'herosms' ||
+        config.providerName == 'sms_activate' ||
+        config.providerName == 'smsactivate';
+    final isOtpProvider = is5Sim || isHeroSms;
 
-    final keyLabel = isTwilio
-        ? 'Twilio Account SID (starts with AC)'
-        : isTelnyx
-            ? 'Telnyx v2 API Key (from portal.telnyx.com)'
-            : isEsimAccess
-                ? 'eSIM Access Code (RT-AccessCode)'
-                : isEsimGo
-                    ? 'eSIM Go API Key'
-                    : isPaystack
-                        ? 'Paystack Public Key (pk_live_... / pk_test_...)'
-                        : isSmsPool
-                            ? 'SMSPool API Key'
-                            : is5Sim
-                                ? '5SIM Authorization Token'
-                                : isSmsActivate
-                                    ? 'SMS-Activate API Key'
-                                    : 'API Key / Identifier';
+    final keyLabel = isTelnyx
+        ? 'Telnyx v2 API Key (from portal.telnyx.com)'
+        : isEsimAccess
+        ? 'eSIM Access Code (RT-AccessCode)'
+        : isEsimGo
+        ? 'eSIM Go API Key'
+        : isPaystack
+        ? 'Paystack Public Key (pk_live_... / pk_test_...)'
+        : is5Sim
+        ? '5SIM Authorization Token'
+        : isHeroSms
+        ? 'Hero-SMS API Key (hero-sms.com)'
+        : 'API Key / Identifier';
 
-    final secretLabel = isTwilio
-        ? 'Twilio Auth Token'
-        : isTelnyx
-            ? 'Telnyx Messaging Profile ID / Connection (Optional)'
-            : isEsimAccess
-                ? 'Secondary Secret (Optional)'
-                : isPaystack
-                    ? 'Paystack Secret Key (sk_live_... / sk_test_...)'
-                    : (isSmsPool || is5Sim || isSmsActivate)
-                        ? 'Supplier Backup Token / Endpoint (Optional)'
-                        : 'API Secret / Secret Token';
+    final secretLabel = isTelnyx
+        ? 'Telnyx Messaging Profile ID / Connection (Optional)'
+        : isEsimAccess
+        ? 'Secondary Secret (Optional)'
+        : isPaystack
+        ? 'Paystack Secret Key (sk_live_... / sk_test_...)'
+        : isOtpProvider
+        ? 'Supplier Backup Token / Endpoint (Optional)'
+        : 'API Secret / Secret Token';
 
-    final instructions = isTwilio
-        ? 'Obtain your Account SID and Auth Token from your Twilio Console (twilio.com/console). Once saved, the app uses Twilio for all virtual numbers, SMS, and calls immediately in production.'
-        : isTelnyx
-            ? 'Obtain your v2 API Key from your Telnyx Mission Control Portal (portal.telnyx.com). Telnyx numbers cost ~\$0.40–\$1.00/month (30-50% cheaper than Twilio), maximizing your profit margins on virtual numbers, SMS, and calls.'
-            : isEsimAccess
-            ? 'Enter your eSIM Access Code from esimaccess.com. The backend uses this to purchase global data plans immediately.'
-            : isPaystack
-                ? 'Enter your Paystack Public and Secret API keys from paystack.com/dashboard/settings/api. Simsdey uses Paystack for instant Ghanaian Cedis (GH₵) Mobile Money and Card payments.'
-                : isSmsPool
-                    ? 'Enter your SMSPool API Key from smspool.net/api. SMSPool provides global wholesale temporary numbers for one-time SMS verification with 100% refund on unreceived codes.'
-                    : is5Sim
-                        ? 'Enter your 5SIM API Authorization Token from 5sim.net. Used as a high-capacity redundant supplier for global SMS activation.'
-                        : isSmsActivate
-                            ? 'Enter your SMS-Activate API Key from sms-activate.org for global verification failover redundancy.'
-                            : 'Enter your API key from esim-go.com for automated eSIM provisioning.';
+    final instructions = isTelnyx
+        ? 'Obtain your v2 API Key from your Telnyx Mission Control Portal (portal.telnyx.com) for high-margin virtual numbers, SMS, and calls.'
+        : isEsimAccess
+        ? 'Enter your eSIM Access Code from esimaccess.com. The backend uses this to purchase global data plans immediately.'
+        : isPaystack
+        ? 'Enter your Paystack Public and Secret API keys from paystack.com/dashboard/settings/api. Simsdey uses Paystack for instant Ghanaian Cedis (GH₵) Mobile Money and Card payments.'
+        : is5Sim
+        ? 'Enter your 5SIM API Authorization Token from 5sim.net. Used as a backup supplier for USA/Canada WhatsApp & global SMS activation.'
+        : isHeroSms
+        ? 'Enter your Hero-SMS API Key from hero-sms.com for WhatsApp & SMS OTP verifications (USA, UK, Canada, Germany).'
+        : 'Enter your API key from esim-go.com for automated eSIM provisioning.';
 
     return Scaffold(
-      backgroundColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      backgroundColor: isDark
+          ? const Color(0xFF0F172A)
+          : const Color(0xFFF8FAFC),
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -261,7 +297,10 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
             ),
             const Text(
               'Production API & Credentials Settings',
-              style: TextStyle(fontSize: 11, color: AppColors.lightTextSecondary),
+              style: TextStyle(
+                fontSize: 11,
+                color: AppColors.lightTextSecondary,
+              ),
             ),
           ],
         ),
@@ -284,7 +323,9 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                   color: isDark ? AppColors.darkCard : Colors.white,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                 ),
                 child: Row(
@@ -296,13 +337,13 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(
-                        isTwilio
+                        isTelnyx
                             ? Icons.phone_in_talk_rounded
                             : isPaystack
-                                ? Icons.payment_rounded
-                                : (isSmsPool || is5Sim || isSmsActivate)
-                                    ? Icons.mark_email_read_rounded
-                                    : Icons.sim_card_outlined,
+                            ? Icons.payment_rounded
+                            : isOtpProvider
+                            ? Icons.mark_email_read_rounded
+                            : Icons.sim_card_outlined,
                         color: AppColors.primary,
                         size: 28,
                       ),
@@ -349,7 +390,11 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.info_outline, color: AppColors.primary, size: 20),
+                    const Icon(
+                      Icons.info_outline,
+                      color: AppColors.primary,
+                      size: 20,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
@@ -365,44 +410,51 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
               // Form Section: API Key
               Text(
                 keyLabel,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: _keyController,
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
                 decoration: InputDecoration(
-                  hintText: isTwilio
-                      ? 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
-                      : isPaystack
-                          ? 'pk_live_... or pk_test_...'
-                          : isSmsPool
-                              ? 'Enter SMSPool API key...'
-                              : is5Sim
-                                  ? 'Enter 5SIM Bearer token...'
-                                  : isSmsActivate
-                                      ? 'Enter SMS-Activate API key...'
-                                      : 'Enter API Key...',
+                  hintText: isPaystack
+                      ? 'pk_live_... or pk_test_...'
+                      : is5Sim
+                      ? 'Enter 5SIM Bearer token...'
+                      : isHeroSms
+                      ? 'Enter Hero-SMS API key...'
+                      : 'Enter API Key...',
                   prefixIcon: const Icon(Icons.key, size: 20),
                   suffixIcon: _keyController.text.isNotEmpty
                       ? IconButton(
                           icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () => setState(() => _keyController.clear()),
+                          onPressed: () =>
+                              setState(() => _keyController.clear()),
                         )
                       : null,
                   filled: true,
                   fillColor: isDark ? AppColors.darkCard : Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                 ),
@@ -413,7 +465,10 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
               // Form Section: API Secret
               Text(
                 secretLabel,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 8),
               TextField(
@@ -421,29 +476,38 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                 obscureText: _obscureSecret,
                 style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
                 decoration: InputDecoration(
-                  hintText: isTwilio
-                      ? 'Your 32-character Auth Token...'
-                      : isPaystack
-                          ? 'sk_live_... or sk_test_...'
-                          : 'Enter Secret Token...',
+                  hintText: isPaystack
+                      ? 'sk_live_... or sk_test_...'
+                      : 'Enter Secret Token...',
                   prefixIcon: const Icon(Icons.lock_outline, size: 20),
                   suffixIcon: IconButton(
-                    icon: Icon(_obscureSecret ? Icons.visibility_off : Icons.visibility, size: 20),
-                    onPressed: () => setState(() => _obscureSecret = !_obscureSecret),
+                    icon: Icon(
+                      _obscureSecret ? Icons.visibility_off : Icons.visibility,
+                      size: 20,
+                    ),
+                    onPressed: () =>
+                        setState(() => _obscureSecret = !_obscureSecret),
                   ),
                   filled: true,
                   fillColor: isDark ? AppColors.darkCard : Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                 ),
@@ -467,25 +531,36 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                     icon: const Icon(Icons.copy, size: 18),
                     tooltip: 'Copy webhook URL',
                     onPressed: () {
-                      Clipboard.setData(ClipboardData(text: _webhookController.text));
+                      Clipboard.setData(
+                        ClipboardData(text: _webhookController.text),
+                      );
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Webhook URL copied to clipboard!')),
+                        const SnackBar(
+                          content: Text('Webhook URL copied to clipboard!'),
+                        ),
                       );
                     },
                   ),
                   filled: true,
                   fillColor: isDark ? AppColors.darkCard : Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                 ),
@@ -504,17 +579,24 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                 decoration: InputDecoration(
                   filled: true,
                   fillColor: isDark ? AppColors.darkCard : Colors.white,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide(
-                      color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
                     ),
                   ),
                 ),
@@ -527,14 +609,14 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                           s == ProviderEnvStatus.active
                               ? Icons.check_circle
                               : s == ProviderEnvStatus.testing
-                                  ? Icons.science_outlined
-                                  : Icons.cancel_outlined,
+                              ? Icons.science_outlined
+                              : Icons.cancel_outlined,
                           size: 18,
                           color: s == ProviderEnvStatus.active
                               ? AppColors.success
                               : s == ProviderEnvStatus.testing
-                                  ? AppColors.primary
-                                  : Colors.grey,
+                              ? AppColors.primary
+                              : Colors.grey,
                         ),
                         const SizedBox(width: 10),
                         Text(s.displayName),
@@ -554,22 +636,30 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                   color: isDark ? AppColors.darkCard : Colors.white,
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(
-                    color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+                    color: isDark
+                        ? AppColors.darkBorder
+                        : AppColors.lightBorder,
                   ),
                 ),
                 child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
                   title: const Text(
                     'Set as Default Provider for this service',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    isTwilio
-                        ? 'All new virtual number rentals & SMS route through Twilio'
-                        : (isSmsPool || is5Sim || isSmsActivate)
-                            ? 'Primary gateway supplier priority for SMS verification activations'
-                            : 'Default carrier for eSIM purchases',
-                    style: const TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+                    isTelnyx
+                        ? 'All new virtual number rentals & SMS route through Telnyx'
+                        : isOtpProvider
+                        ? 'Primary gateway supplier priority for SMS verification activations'
+                        : 'Default carrier for eSIM purchases',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.lightTextSecondary,
+                    ),
                   ),
                   value: _isDefault,
                   activeThumbColor: AppColors.primary,
@@ -588,14 +678,20 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                         : AppColors.error.withAlpha(20),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: _testSuccess == true ? AppColors.success : AppColors.error,
+                      color: _testSuccess == true
+                          ? AppColors.success
+                          : AppColors.error,
                     ),
                   ),
                   child: Row(
                     children: [
                       Icon(
-                        _testSuccess == true ? Icons.check_circle : Icons.error_outline,
-                        color: _testSuccess == true ? AppColors.success : AppColors.error,
+                        _testSuccess == true
+                            ? Icons.check_circle
+                            : Icons.error_outline,
+                        color: _testSuccess == true
+                            ? AppColors.success
+                            : AppColors.error,
                         size: 20,
                       ),
                       const SizedBox(width: 10),
@@ -605,7 +701,9 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: _testSuccess == true ? AppColors.success : AppColors.error,
+                            color: _testSuccess == true
+                                ? AppColors.success
+                                : AppColors.error,
                           ),
                         ),
                       ),
@@ -627,9 +725,15 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.speed_rounded, size: 18),
-                  label: Text(_isTesting ? 'Validating against live API...' : 'Test & Validate Credentials'),
+                  label: Text(
+                    _isTesting
+                        ? 'Validating against live API...'
+                        : 'Test & Validate Credentials',
+                  ),
                   style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   onPressed: _isTesting ? null : _testCredentials,
                 ),
@@ -645,17 +749,27 @@ class _AdminEditProviderScreenState extends ConsumerState<AdminEditProviderScree
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
                       : const Icon(Icons.cloud_upload_outlined, size: 20),
                   label: Text(
-                    _isSaving ? 'Saving to Cloud Firestore...' : 'Save & Activate Credentials',
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    _isSaving
+                        ? 'Saving to Cloud Firestore...'
+                        : 'Save & Activate Credentials',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
                     foregroundColor: AppColors.onPrimary,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                     elevation: 0,
                   ),
                   onPressed: _isSaving ? null : _saveAndActivate,

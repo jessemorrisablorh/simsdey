@@ -27,12 +27,78 @@ service cloud.firestore {
       );
     }
 
+    function isOwnerNotFrozen(userId) {
+      return isOwner(userId) &&
+        !(resource != null && resource.data.get('isFrozen', false) == true) &&
+        !(request.resource.data.get('isFrozen', false) == true);
+    }
+
     // Users Collection & User Subcollections (security, notifications, withdrawal_methods)
     match /users/{userId} {
       allow read: if isOwner(userId) || isSupportOrAdmin();
-      allow create: if isAuthenticated() && request.auth.uid == userId;
-      // Sensitive fields like role, accountStatus, verificationStatus cannot be self-escalated
-      allow update: if (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'accountStatus', 'verificationStatus'])) || isAdmin();
+
+      // Prevent privilege escalation or pre-inflated referral credits on signup
+      allow create: if isOwner(userId) &&
+        request.resource.data.get('role', 'user') in ['user', 'customer'] &&
+        request.resource.data.get('isAdmin', false) == false &&
+        request.resource.data.get('accountStatus', 'active') == 'active' &&
+        request.resource.data.get('status', 'active') == 'active' &&
+        request.resource.data.get('verificationStatus', 'notStarted') == 'notStarted' &&
+        request.resource.data.get('referralRewarded', false) == false &&
+        request.resource.data.get('referralBonusCredit', 0.0) is number &&
+        request.resource.data.get('referralBonusCredit', 0.0) >= 0.0 &&
+        request.resource.data.get('referralBonusCredit', 0.0) <= 3.0 &&
+        request.resource.data.get('talkVoiceMinutes', 0) == 0 &&
+        request.resource.data.get('talkSmsCount', 0) == 0;
+
+      // Sensitive fields cannot be self-escalated; referralBonusCredit can only be claimed once (<= $3) or decremented;
+      // referralRewarded can only transition false -> true once (never reset back to false).
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'isAdmin', 'accountStatus', 'status', 'verificationStatus'
+        ]) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['referralRewarded']) ||
+          (resource.data.get('referralRewarded', false) == false && request.resource.data.get('referralRewarded', false) == true)
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['welcomeEmailSent']) ||
+          (resource.data.get('welcomeEmailSent', false) == false && request.resource.data.get('welcomeEmailSent', false) == true)
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['referredBy', 'referralBonusCredit']) ||
+          (
+            resource.data.get('referredBy', null) == null &&
+            request.resource.data.get('referredBy', null) != null &&
+            request.resource.data.get('referredBy', null) != userId &&
+            request.resource.data.get('referralBonusCredit', 0.0) is number &&
+            request.resource.data.get('referralBonusCredit', 0.0) >= 0.0 &&
+            request.resource.data.get('referralBonusCredit', 0.0) <= 3.0
+          ) ||
+          (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['referredBy']) &&
+            request.resource.data.get('referralBonusCredit', 0.0) is number &&
+            request.resource.data.get('referralBonusCredit', 0.0) >= 0.0 &&
+            request.resource.data.get('referralBonusCredit', 0.0) <= resource.data.get('referralBonusCredit', 0.0)
+          )
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['talkVoiceMinutes']) || (
+            request.resource.data.get('talkVoiceMinutes', 0) is int &&
+            request.resource.data.get('talkVoiceMinutes', 0) >= 0 &&
+            request.resource.data.get('talkVoiceMinutes', 0) <= resource.data.get('talkVoiceMinutes', 0) + 80
+          )
+        ) &&
+        (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['talkSmsCount']) || (
+            request.resource.data.get('talkSmsCount', 0) is int &&
+            request.resource.data.get('talkSmsCount', 0) >= 0 &&
+            request.resource.data.get('talkSmsCount', 0) <= resource.data.get('talkSmsCount', 0) + 100
+          )
+        )
+      );
+
       allow delete: if isAdmin();
 
       // Subcollection: Security settings (PIN, Biometrics, Locks)
@@ -43,6 +109,8 @@ service cloud.firestore {
       // Subcollection: Notifications
       match /notifications/{docId} {
         allow read, write: if isOwner(userId) || isSupportOrAdmin();
+        allow create: if isAuthenticated() &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId;
       }
 
       // Subcollection: Withdrawal Methods (Saved MoMo & Bank Accounts)
@@ -53,18 +121,121 @@ service cloud.firestore {
 
     // User Wallets Collection
     match /wallets/{userId} {
-      allow read, write: if isOwner(userId) || isSupportOrAdmin();
+      allow read: if isOwner(userId) || isSupportOrAdmin();
+      allow create: if isSupportOrAdmin() ||
+        (isOwner(userId) &&
+          request.resource.data.get('balance', 0.0) is number &&
+          request.resource.data.get('balance', 0.0) == 0.0 &&
+          request.resource.data.get('isFrozen', false) == false) ||
+        (isAuthenticated() &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId &&
+          request.resource.data.balance is number &&
+          request.resource.data.balance >= 0.0 &&
+          request.resource.data.balance <= 25.0);
+      allow update: if isSupportOrAdmin() ||
+        (isOwnerNotFrozen(userId) &&
+          request.resource.data.balance is number &&
+          request.resource.data.balance >= 0.0) ||
+        (isAuthenticated() &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId &&
+          request.resource.data.balance is number &&
+          request.resource.data.balance >= (resource == null ? 0 : resource.data.balance) &&
+          (request.resource.data.balance - (resource == null ? 0 : resource.data.balance)) <= 25.0);
+      allow delete: if isAdmin();
     }
 
     match /user_wallets/{userId} {
-      allow read, write: if isOwner(userId) || isSupportOrAdmin();
+      allow read: if isOwner(userId) || isSupportOrAdmin();
+      allow create: if isSupportOrAdmin() ||
+        (isOwner(userId) && request.resource.data.get('balance', 0.0) == 0.0);
+      allow update: if isSupportOrAdmin() ||
+        (isOwnerNotFrozen(userId) && request.resource.data.balance is number && request.resource.data.balance >= 0.0);
+      allow delete: if isAdmin();
     }
 
     // Transactions Ledger
     match /transactions/{transactionId} {
+      allow get: if isSupportOrAdmin() || (
+        isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSupportOrAdmin() || (
+        isAuthenticated() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isAdmin() || (
+        isAuthenticated() &&
+        request.resource.data.amount is number &&
+        request.resource.data.amount >= 0.0 && (
+          request.resource.data.userId == request.auth.uid ||
+          (request.resource.data.type == 'promotionCredit' &&
+           request.resource.data.amount <= 25.0 &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == request.resource.data.userId)
+        )
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Top-level Notifications (Web)
+    match /notifications/{notifId} {
       allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
+      allow create: if isAuthenticated() && (
+        request.resource.data.userId == request.auth.uid ||
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == request.resource.data.userId
+      );
+      allow update, delete: if isOwner(resource.data.userId) || isAdmin();
+    }
+
+    // Referral Codes Lookup Table
+    match /referral_codes/{code} {
+      allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin();
+    }
+
+    // User Referral Profiles & Ledgers
+    match /referrals/{userId} {
+      allow read: if isOwner(userId) || isSupportOrAdmin() ||
+        (isAuthenticated() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId);
+
+      // Owner cannot initialize themselves as affiliate or pre-credit earned rewards
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.get('isAffiliate', false) == false &&
+        request.resource.data.get('totalEarnedUsd', 0.0) == 0.0 &&
+        request.resource.data.get('totalConverted', 0) == 0 &&
+        request.resource.data.get('pendingRewardsUsd', 0.0) == 0.0 &&
+        request.resource.data.get('rewardPerReferralUsd', 3.0) is number &&
+        request.resource.data.get('rewardPerReferralUsd', 3.0) >= 0.0 &&
+        request.resource.data.get('rewardPerReferralUsd', 3.0) <= 3.0
+      ) || (
+        isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId &&
+        request.resource.data.get('isAffiliate', false) == false
+      );
+
+      // Owner cannot self-promote to affiliate or inflate earnings/commission rates
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'isAffiliate', 'affiliateCommissionRate', 'totalEarnedUsd', 'totalConverted', 'pendingRewardsUsd', 'rewardPerReferralUsd', 'totalInvited'
+        ])
+      ) || (
+        isAuthenticated() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.referredBy == userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalInvited', 'pendingRewardsUsd', 'totalConverted', 'totalEarnedUsd', 'referrals', 'updatedAt'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // Affiliate Creator Applications (Submitted as pending; requires admin approval)
+    match /affiliate_applications/{userId} {
+      allow read: if isOwner(userId) || isSupportOrAdmin();
+      allow create, update: if isAdmin() || (
+        isOwner(userId) &&
+        request.resource.data.userId == userId &&
+        request.resource.data.get('status', 'pending') == 'pending'
+      );
+      allow delete: if isAdmin();
     }
 
     // eSIM Catalog (Products)
@@ -75,41 +246,91 @@ service cloud.firestore {
 
     // eSIM Orders
     match /esim_orders/{orderId} {
-      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow get: if isSupportOrAdmin() || (
+        isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSupportOrAdmin() || (
+        isAuthenticated() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.get('price', 0.0) >= 0.0;
       allow update, delete: if isAdmin();
     }
 
     // Phone Numbers (Rented Numbers)
     match /phone_numbers/{numberId} {
-      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAdmin();
+      allow get: if isSupportOrAdmin() || (
+        isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSupportOrAdmin() || (
+        isAuthenticated() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.get('purchasePrice', 0.0) >= 0.0 &&
+        request.resource.data.get('includedVoiceMinutes', 0) <= 20 &&
+        request.resource.data.get('includedSmsCount', 0) <= 25 &&
+        request.resource.data.get('voiceMinutesUsed', 0) == 0 &&
+        request.resource.data.get('smsUsedCount', 0) == 0;
+      allow update: if isAdmin() || (
+        isOwner(resource.data.userId) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'autoRenew', 'forwardingNumber', 'sipUsername', 'status', 'carrierReleased', 'releasedAt', 'releaseReason', 'voiceMinutesUsed', 'smsUsedCount'
+        ]) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['voiceMinutesUsed']) || (
+          request.resource.data.get('voiceMinutesUsed', 0) >= resource.data.get('voiceMinutesUsed', 0) &&
+          request.resource.data.get('voiceMinutesUsed', 0) <= resource.data.get('includedVoiceMinutes', 0)
+        )) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['smsUsedCount']) || (
+          request.resource.data.get('smsUsedCount', 0) >= resource.data.get('smsUsedCount', 0) &&
+          request.resource.data.get('smsUsedCount', 0) <= resource.data.get('includedSmsCount', 0)
+        ))
+      );
+      allow delete: if isAdmin();
     }
 
-    // SMS Activations (OTP Verification Orders)
+    // SMS Activations (OTP Verification Orders) - prevents infinite refund & price tampering
     match /sms_activations/{orderId} {
-      allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow create, update: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow get: if isSupportOrAdmin() || (
+        isAuthenticated() && (resource == null || resource.data.userId == request.auth.uid)
+      );
+      allow list: if isSupportOrAdmin() || (
+        isAuthenticated() && resource.data.userId == request.auth.uid
+      );
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.get('status', 'waitingForSms') in ['waitingForSms', 'waiting'] &&
+        request.resource.data.get('priceUsd', 0.0) >= 0.0;
+      allow update: if isAdmin() || (
+        isOwner(resource.data.userId) &&
+        !(resource.data.status in ['refunded', 'completed']) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'userId', 'priceUsd', 'originalPriceUsd', 'referralDiscountUsd', 'supplierCost'
+        ])
+      );
       allow delete: if isAdmin();
     }
 
     // Conversations & Messages
     match /conversations/{conversationId} {
       allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow write: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if (isOwner(resource.data.userId) && request.resource.data.userId == resource.data.userId) || isAdmin();
+      allow delete: if isAdmin();
     }
 
     match /messages/{messageId} {
       allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow create: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
     // Calls
     match /calls/{callId} {
       allow read: if (isAuthenticated() && resource.data.userId == request.auth.uid) || isSupportOrAdmin();
-      allow create, update: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if isOwner(resource.data.userId) || isAdmin();
       allow delete: if isAdmin();
     }
 
@@ -142,21 +363,20 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Provider Configurations (Readable by authenticated users so client knows active carriers)
+    // Provider Configurations (Strictly admin-only; never expose supplier keys or secrets to customers)
     match /provider_configs/{configId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
     // Admin Stats (Admin profit counters & escrow metrics)
     match /admin_stats/{statId} {
-      allow read: if isAuthenticated();
+      allow read: if isSupportOrAdmin();
       allow write: if isAdmin();
     }
 
-    // Admin Settings (e.g. withdrawal_permissions)
+    // Admin Settings (e.g. withdrawal_permissions, fx_rates)
     match /admin_settings/{settingId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() || settingId == 'fx_rates';
       allow write: if isAdmin();
     }
 

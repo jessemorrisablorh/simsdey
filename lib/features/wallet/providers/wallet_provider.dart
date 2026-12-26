@@ -102,6 +102,13 @@ class WalletController extends Notifier<AsyncValue<void>> {
         state = AsyncValue.error('User not authenticated.', StackTrace.current);
         return false;
       }
+      if (!user.isActive || user.isSuspended || user.isBanned) {
+        state = AsyncValue.error(
+          'Account is suspended or inactive. Please contact support.',
+          StackTrace.current,
+        );
+        return false;
+      }
       final userId = user.id;
       final success = await ref.read(firestoreServiceProvider).withdrawWallet(
             userId: userId,

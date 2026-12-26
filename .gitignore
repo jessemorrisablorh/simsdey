@@ -58,7 +58,11 @@ functions/lib/
 .env.*
 !.env.example
 functions/.env
+website/public/api/catalog_keys.php
+website/public/api/.simsdey_catalog_keys.json
+website/public/api/.ga_service_account.json
 cloudflare-worker/.env
 website/.env
+website/.env.local
 
 

@@ -19,6 +19,7 @@ import {
 import { collection, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
+import { updateUsdToGhsRate } from '../../services/providerConfigService';
 
 /**
  * 1-to-1 In-code Default Pricing Rules matching:
@@ -73,7 +74,33 @@ export default function AdminPricingPage() {
   const [selectedRule, setSelectedRule] = useState(null);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const { formatPrice } = useAuth();
+  const { formatPrice, usdToGhsRate } = useAuth();
+  const [fxRateInput, setFxRateInput] = useState('');
+  const [savingFx, setSavingFx] = useState(false);
+  const [fxStatus, setFxStatus] = useState('');
+
+  useEffect(() => {
+    if (usdToGhsRate) setFxRateInput(Number(usdToGhsRate).toFixed(2));
+  }, [usdToGhsRate]);
+
+  const handleSaveFxRate = async (e) => {
+    e?.preventDefault();
+    const parsed = parseFloat(fxRateInput);
+    if (!parsed || parsed <= 0 || parsed >= 1000) {
+      setFxStatus('Enter a valid rate (e.g. 15.50).');
+      return;
+    }
+    setSavingFx(true);
+    setFxStatus('');
+    try {
+      await updateUsdToGhsRate(parsed);
+      setFxStatus(`Saved: 1 USD = GH₵ ${parsed.toFixed(2)}`);
+    } catch (err) {
+      setFxStatus(`Failed: ${err.message}`);
+    } finally {
+      setSavingFx(false);
+    }
+  };
 
   // Form inputs for editing
   const [cost, setCost] = useState(0);
@@ -184,6 +211,51 @@ export default function AdminPricingPage() {
           </span>
         </div>
       </div>
+
+      {/* Live USD -> GHS Exchange Rate Configuration */}
+      <form
+        onSubmit={handleSaveFxRate}
+        className="p-5 sm:p-6 rounded-2xl bg-obsidian-card border border-brand-500/30 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-lg"
+      >
+        <div className="flex items-start gap-4">
+          <div className="p-3 rounded-2xl bg-brand-500/10 border border-brand-500/20 shrink-0">
+            <DollarSign className="w-5 h-5 text-brand-400" />
+          </div>
+          <div>
+            <h3 className="font-bold text-white text-base">
+              Live USD → GHS Exchange Rate
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5 max-w-xl">
+              Syncs immediately to all Paystack GHS checkouts and Ghana Cedi price conversions on web and mobile. Current rate: <span className="text-brand-400 font-bold">1 USD = GH₵ {Number(usdToGhsRate || 15.50).toFixed(2)}</span>
+            </p>
+            {fxStatus && (
+              <p className="text-xs font-semibold text-emerald-400 mt-1">{fxStatus}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center rounded-xl bg-obsidian-surface border border-obsidian-border px-3 py-2">
+            <span className="text-xs font-bold text-slate-400 mr-1.5">GH₵</span>
+            <input
+              type="number"
+              step="0.01"
+              min="1"
+              max="999"
+              value={fxRateInput}
+              onChange={(e) => setFxRateInput(e.target.value)}
+              className="w-24 bg-transparent text-white text-sm font-bold font-mono focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingFx}
+            className="px-4 py-2.5 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            {savingFx ? 'Saving...' : 'Update FX Rate'}
+          </button>
+        </div>
+      </form>
 
       {/* Pricing Rules Cards List (Matches Flutter lines 166-240) */}
       <div className="space-y-4">

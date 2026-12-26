@@ -83,6 +83,8 @@ export default function Navbar() {
                 {/* Waving Emoji + Username Container acts as the interactive Dropdown Trigger */}
                 <button
                   onClick={() => setUserDropdownOpen(!userDropdownOpen)}
+                  aria-expanded={userDropdownOpen}
+                  aria-haspopup="menu"
                   className="flex items-center gap-2.5 px-3.5 py-1.5 rounded-2xl bg-obsidian-card/70 border border-obsidian-border/80 hover:border-brand-500/50 hover:bg-obsidian-card transition-all shadow-sm group text-left cursor-pointer active:scale-95"
                 >
                   <div className="w-8 h-8 rounded-full bg-brand-500/20 border border-brand-500/30 flex items-center justify-center text-sm shadow-sm select-none group-hover:scale-110 transition-transform">
@@ -159,8 +161,11 @@ export default function Navbar() {
           {/* Mobile Menu Button */}
           <div className="flex lg:hidden items-center gap-2">
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-xl bg-obsidian-card border border-obsidian-border text-slate-300"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              className="p-2 rounded-xl bg-obsidian-card border border-obsidian-border text-slate-200 hover:text-white"
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>

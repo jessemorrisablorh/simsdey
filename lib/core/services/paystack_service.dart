@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,8 +54,18 @@ class PaystackTransferResult {
 /// Dedicated Paystack Mobile Money & Card Gateway Engine
 /// Converts USD prices to Ghanaian Cedis (GHS / GH₵) and handles instant checkout
 class PaystackService {
-  /// Current USD to Ghanaian Cedi (GHS) exchange rate (1 USD = 15.50 GH₵)
+  /// Default USD to Ghanaian Cedi (GHS) exchange rate (1 USD = 15.50 GH₵)
+  /// Dynamically overridden at runtime by Firestore `admin_settings/fx_rates`.
   static const double defaultUsdToGhsRate = 15.50;
+  static double _liveUsdToGhsRate = defaultUsdToGhsRate;
+
+  static double get currentUsdToGhsRate => _liveUsdToGhsRate;
+
+  static void setLiveUsdToGhsRate(double rate) {
+    if (rate > 0 && rate < 1000) {
+      _liveUsdToGhsRate = double.parse(rate.toStringAsFixed(2));
+    }
+  }
 
   /// Default live production credentials
   static const String liveSecretKey = String.fromEnvironment('PAYSTACK_SECRET_KEY', defaultValue: '');
@@ -272,9 +283,10 @@ class PaystackService {
     }
   }
 
-  /// Convert USD amount to Ghanaian Cedis
-  static double convertUsdToGhs(double usdAmount, {double rate = defaultUsdToGhsRate}) {
-    final converted = usdAmount * rate;
+  /// Convert USD amount to Ghanaian Cedis using the live admin-configured FX rate
+  static double convertUsdToGhs(double usdAmount, {double? rate}) {
+    final effectiveRate = rate ?? _liveUsdToGhsRate;
+    final converted = usdAmount * effectiveRate;
     return double.parse(converted.toStringAsFixed(2));
   }
 
@@ -305,17 +317,29 @@ class PaystackService {
 
     final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
     final key = await getEffectiveSecretKey(explicitKey: paystackSecretKey);
-    if (!isTestEnv &&
-        key != null &&
+    final hasExplicitKey = key != null &&
         key.isNotEmpty &&
         !key.contains('placeholder') &&
-        !key.contains('pk_live_simsdey')) {
+        !key.contains('pk_live_simsdey');
+    String? idToken;
+    if (!isTestEnv && !hasExplicitKey && Firebase.apps.isNotEmpty) {
+      try {
+        idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      } catch (_) {}
+    }
+    if (!isTestEnv && (hasExplicitKey || (idToken != null && idToken.isNotEmpty))) {
       HttpClient? client;
       try {
         client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-        final uri = Uri.parse('https://api.paystack.co/transaction/initialize');
+        final uri = hasExplicitKey
+            ? Uri.parse('https://api.paystack.co/transaction/initialize')
+            : Uri.parse('https://simsdey.com/api/proxy.php?provider=paystack&path=transaction/initialize');
         final request = await client.postUrl(uri);
-        request.headers.set('Authorization', 'Bearer $key');
+        if (hasExplicitKey) {
+          request.headers.set('Authorization', 'Bearer $key');
+        } else {
+          request.headers.set('X-Firebase-Auth', idToken!);
+        }
         request.headers.set('Content-Type', 'application/json');
 
         final payload = {
@@ -412,15 +436,25 @@ class PaystackService {
       }
     }
 
-    // Default simulation fallback for unit tests and unconfigured dev environments
-    await Future.delayed(const Duration(milliseconds: 300));
+    // Simulation fallback is strictly limited to automated unit tests
+    if (isTestEnv) {
+      await Future.delayed(const Duration(milliseconds: 50));
+      return PaystackInitializeResult(
+        success: true,
+        reference: reference,
+        authorizationUrl: 'https://checkout.paystack.com/$reference',
+        accessCode: reference,
+        amountGhs: amountGhs,
+        amountUsd: amountUsd,
+      );
+    }
+
     return PaystackInitializeResult(
-      success: true,
+      success: false,
       reference: reference,
-      authorizationUrl: 'https://checkout.paystack.com/$reference',
-      accessCode: reference,
       amountGhs: amountGhs,
       amountUsd: amountUsd,
+      errorMessage: 'Paystack secret key is not configured. Configure it in Admin -> Providers.',
     );
   }
 
@@ -432,19 +466,30 @@ class PaystackService {
   }) async {
     final isTestEnv = Platform.environment.containsKey('FLUTTER_TEST');
     final key = await getEffectiveSecretKey(explicitKey: paystackSecretKey);
-    if (!isTestEnv &&
-        key != null &&
+    final hasExplicitKey = key != null &&
         key.isNotEmpty &&
         !key.contains('placeholder') &&
-        !key.contains('pk_live_simsdey')) {
+        !key.contains('pk_live_simsdey');
+    String? idToken;
+    if (!isTestEnv && !hasExplicitKey && Firebase.apps.isNotEmpty) {
+      try {
+        idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      } catch (_) {}
+    }
+    if (!isTestEnv && (hasExplicitKey || (idToken != null && idToken.isNotEmpty))) {
       for (int attempt = 0; attempt < maxRetries; attempt++) {
         HttpClient? client;
         try {
           client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-          final uri =
-              Uri.parse('https://api.paystack.co/transaction/verify/$reference');
+          final uri = hasExplicitKey
+              ? Uri.parse('https://api.paystack.co/transaction/verify/$reference')
+              : Uri.parse('https://simsdey.com/api/proxy.php?provider=paystack&path=transaction/verify/${Uri.encodeComponent(reference)}');
           final request = await client.getUrl(uri);
-          request.headers.set('Authorization', 'Bearer $key');
+          if (hasExplicitKey) {
+            request.headers.set('Authorization', 'Bearer $key');
+          } else {
+            request.headers.set('X-Firebase-Auth', idToken!);
+          }
           request.headers.set('Content-Type', 'application/json');
 
           final response =
@@ -481,9 +526,13 @@ class PaystackService {
       return false;
     }
 
-    // Default simulation fallback for unit tests and local dev
-    await Future.delayed(const Duration(milliseconds: 300));
-    return true;
+    // Simulation fallback is strictly limited to automated unit tests
+    if (isTestEnv) {
+      await Future.delayed(const Duration(milliseconds: 50));
+      return true;
+    }
+
+    return false;
   }
   /// Map human-readable network/bank name to Paystack provider code
   static String resolveProviderCode(WithdrawalMethodModel method) {
@@ -692,16 +741,27 @@ class PaystackService {
       }
     }
 
-    // Seamless fast-path transfer simulation for test/dev mode
-    await Future.delayed(const Duration(milliseconds: 750));
+    // Simulation fallback is strictly limited to automated unit tests
+    if (isTestEnv) {
+      await Future.delayed(const Duration(milliseconds: 50));
+      return PaystackTransferResult(
+        success: true,
+        reference: reference,
+        transferCode: 'TRF_sim_${DateTime.now().millisecondsSinceEpoch}',
+        recipientCode: 'RCP_sim_${DateTime.now().millisecondsSinceEpoch}',
+        amountGhs: amountGhs,
+        amountUsd: amountUsd,
+        destination: destination,
+      );
+    }
+
     return PaystackTransferResult(
-      success: true,
+      success: false,
       reference: reference,
-      transferCode: 'TRF_sim_${DateTime.now().millisecondsSinceEpoch}',
-      recipientCode: 'RCP_sim_${DateTime.now().millisecondsSinceEpoch}',
       amountGhs: amountGhs,
       amountUsd: amountUsd,
       destination: destination,
+      errorMessage: 'Paystack transfer gateway is not configured. Please contact support.',
     );
   }
 }

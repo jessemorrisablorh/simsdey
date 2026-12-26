@@ -33,6 +33,8 @@ class FirestoreService {
   final List<Conversation> _conversations = [];
   final Map<String, List<SmsMessage>> _messagesByConv = {};
   final List<CallRecord> _callRecords = [];
+  final Map<String, int> _packVoiceByUser = {};
+  final Map<String, int> _packSmsByUser = {};
 
   WalletModel _getOrCreateWallet(String userId) {
     if (userId.isEmpty) {
@@ -115,12 +117,40 @@ class FirestoreService {
       status: ProviderEnvStatus.active,
       apiKey: '',
       secretKeyRef: 'projects/simsdey/secrets/esim_access_code',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/esimAccessWebhook',
+      webhookEndpoint:
+          'https://us-central1-simsdey.cloudfunctions.net/esimAccessWebhook',
       isDefault: true,
       supportedCountries: [
-        'US', 'GB', 'CA', 'DE', 'FR', 'ES', 'IT', 'JP', 'AU', 'BR',
-        'MX', 'ZA', 'CH', 'TR', 'AE', 'SG', 'TH', 'IN', 'KR', 'NG',
-        'GH', 'KE', 'EG', 'PH', 'VN', 'ID', 'MY', 'SA', 'NZ', 'AR',
+        'US',
+        'GB',
+        'CA',
+        'DE',
+        'FR',
+        'ES',
+        'IT',
+        'JP',
+        'AU',
+        'BR',
+        'MX',
+        'ZA',
+        'CH',
+        'TR',
+        'AE',
+        'SG',
+        'TH',
+        'IN',
+        'KR',
+        'NG',
+        'GH',
+        'KE',
+        'EG',
+        'PH',
+        'VN',
+        'ID',
+        'MY',
+        'SA',
+        'NZ',
+        'AR',
       ],
       updatedAt: DateTime.now().subtract(const Duration(days: 1)),
     ),
@@ -131,27 +161,32 @@ class FirestoreService {
       serviceType: 'esim',
       status: ProviderEnvStatus.testing,
       secretKeyRef: 'projects/simsdey/secrets/esim_go_api_key',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/esimGoWebhook',
+      webhookEndpoint:
+          'https://us-central1-simsdey.cloudfunctions.net/esimGoWebhook',
       isDefault: false,
       supportedCountries: [
-        'US', 'GB', 'CA', 'DE', 'FR', 'ES', 'IT', 'JP', 'AU', 'BR',
-        'MX', 'ZA', 'CH', 'TR', 'AE', 'SG', 'TH', 'IN', 'KR', 'NG',
+        'US',
+        'GB',
+        'CA',
+        'DE',
+        'FR',
+        'ES',
+        'IT',
+        'JP',
+        'AU',
+        'BR',
+        'MX',
+        'ZA',
+        'CH',
+        'TR',
+        'AE',
+        'SG',
+        'TH',
+        'IN',
+        'KR',
+        'NG',
       ],
       updatedAt: DateTime.now().subtract(const Duration(days: 2)),
-    ),
-    ProviderConfigModel(
-      id: 'prov-twilio',
-      providerName: 'twilio',
-      displayName: 'Twilio Virtual Numbers Cloud',
-      serviceType: 'numbers,sms,voice',
-      status: ProviderEnvStatus.active,
-      secretKeyRef: 'projects/simsdey/secrets/twilio_credentials',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/telecomSmsWebhook',
-      isDefault: true,
-      supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'ES', 'IT', 'AU', 'NL', 'SG', 'NG'],
-      apiKey: '',
-      apiSecret: '',
-      updatedAt: DateTime.now().subtract(const Duration(days: 1)),
     ),
     ProviderConfigModel(
       id: 'prov-telnyx',
@@ -162,11 +197,30 @@ class FirestoreService {
       secretKeyRef: 'projects/simsdey/secrets/telnyx_api_key',
       apiKey: '',
       apiSecret: '',
-      webhookEndpoint: 'https://simsdey-telecom.jmorris547.workers.dev/webhooks/sms',
+      webhookEndpoint:
+          'https://simsdey-telecom.jmorris547.workers.dev/webhooks/sms',
       isDefault: true,
       supportedCountries: [
-        'US', 'GB', 'CA', 'DE', 'FR', 'ES', 'IT', 'AU', 'NL', 'SG',
-        'NG', 'MX', 'BR', 'IE', 'SE', 'CH', 'ZA', 'NZ', 'BE', 'PL',
+        'US',
+        'GB',
+        'CA',
+        'DE',
+        'FR',
+        'ES',
+        'IT',
+        'AU',
+        'NL',
+        'SG',
+        'NG',
+        'MX',
+        'BR',
+        'IE',
+        'SE',
+        'CH',
+        'ZA',
+        'NZ',
+        'BE',
+        'PL',
       ],
       updatedAt: DateTime.now(),
     ),
@@ -179,23 +233,10 @@ class FirestoreService {
       secretKeyRef: 'projects/simsdey/secrets/paystack_secret',
       apiKey: '',
       apiSecret: '',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/paystackWebhook',
+      webhookEndpoint:
+          'https://us-central1-simsdey.cloudfunctions.net/paystackWebhook',
       isDefault: true,
       supportedCountries: ['GH', 'NG', 'ZA', 'KE'],
-      updatedAt: DateTime.now(),
-    ),
-    ProviderConfigModel(
-      id: 'prov-smspool',
-      providerName: 'smspool',
-      displayName: 'SMSPool Global SMS Activations',
-      serviceType: 'sms_activation',
-      status: ProviderEnvStatus.active,
-      secretKeyRef: 'projects/simsdey/secrets/smspool_key',
-      apiKey: '',
-      apiSecret: '',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/smspoolWebhook',
-      isDefault: true,
-      supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'NL', 'NG', 'PH', 'IN', 'ID'],
       updatedAt: DateTime.now(),
     ),
     ProviderConfigModel(
@@ -207,23 +248,39 @@ class FirestoreService {
       secretKeyRef: 'projects/simsdey/secrets/5sim_key',
       apiKey: '',
       apiSecret: '',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/5simWebhook',
+      webhookEndpoint:
+          'https://us-central1-simsdey.cloudfunctions.net/5simWebhook',
       isDefault: false,
       supportedCountries: ['US', 'GB', 'DE', 'FR', 'NL', 'PL', 'RO'],
       updatedAt: DateTime.now(),
     ),
     ProviderConfigModel(
+      id: 'prov-herosms',
+      providerName: 'herosms',
+      displayName: 'Hero-SMS Global API (WhatsApp & Global OTP)',
+      serviceType: 'sms_activation',
+      status: ProviderEnvStatus.active,
+      secretKeyRef: 'projects/simsdey/secrets/herosms_key',
+      apiKey: '',
+      apiSecret: '',
+      webhookEndpoint: '',
+      isDefault: true,
+      supportedCountries: ['US', 'GB', 'CA', 'DE'],
+      updatedAt: DateTime.now(),
+    ),
+    ProviderConfigModel(
       id: 'prov-smsactivate',
       providerName: 'sms_activate',
-      displayName: 'SMS-Activate Global API',
+      displayName: 'Hero-SMS / Legacy SMS-Activate Alias',
       serviceType: 'sms_activation',
       status: ProviderEnvStatus.active,
       secretKeyRef: 'projects/simsdey/secrets/sms_activate_key',
       apiKey: '',
       apiSecret: '',
-      webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/smsActivateWebhook',
+      webhookEndpoint:
+          'https://us-central1-simsdey.cloudfunctions.net/smsActivateWebhook',
       isDefault: false,
-      supportedCountries: ['US', 'GB', 'CA', 'DE', 'FR', 'ES', 'BR', 'IN'],
+      supportedCountries: ['US', 'GB', 'CA', 'DE'],
       updatedAt: DateTime.now().subtract(const Duration(days: 4)),
     ),
   ];
@@ -241,39 +298,61 @@ class FirestoreService {
 
   // Stream Controllers
   final _walletController = StreamController<WalletModel>.broadcast();
-  final _transactionsController = StreamController<List<TransactionModel>>.broadcast();
+  final _transactionsController =
+      StreamController<List<TransactionModel>>.broadcast();
   final _esimsController = StreamController<List<ESimOrder>>.broadcast();
   final _numbersController = StreamController<List<RentedNumber>>.broadcast();
-  final _conversationsController = StreamController<List<Conversation>>.broadcast();
+  final _conversationsController =
+      StreamController<List<Conversation>>.broadcast();
+  final _messagesController =
+      StreamController<Map<String, List<SmsMessage>>>.broadcast();
   final _callsController = StreamController<List<CallRecord>>.broadcast();
-  final _smsActivationsController = StreamController<List<SmsActivationOrder>>.broadcast();
-  final _supportMessagesController = StreamController<List<SupportMessage>>.broadcast();
-  final _supportSessionsController = StreamController<List<SupportChatSession>>.broadcast();
-  final _withdrawalMethodsController = StreamController<List<WithdrawalMethodModel>>.broadcast();
-  final _phoneWithdrawalCountriesController = StreamController<List<String>>.broadcast();
+  final _smsActivationsController =
+      StreamController<List<SmsActivationOrder>>.broadcast();
+  final _supportMessagesController =
+      StreamController<List<SupportMessage>>.broadcast();
+  final _supportSessionsController =
+      StreamController<List<SupportChatSession>>.broadcast();
+  final _withdrawalMethodsController =
+      StreamController<List<WithdrawalMethodModel>>.broadcast();
+  final _phoneWithdrawalCountriesController =
+      StreamController<List<String>>.broadcast();
   final _usersController = StreamController<List<UserModel>>.broadcast();
-  final _notificationsController = StreamController<List<NotificationModel>>.broadcast();
-  final _broadcastsController = StreamController<List<BroadcastNotificationModel>>.broadcast();
+  final _notificationsController =
+      StreamController<List<NotificationModel>>.broadcast();
+  final _broadcastsController =
+      StreamController<List<BroadcastNotificationModel>>.broadcast();
 
   // Admin Stream Controllers
-  final _pricingRulesController = StreamController<List<PricingRule>>.broadcast();
-  final _providerConfigsController = StreamController<List<ProviderConfigModel>>.broadcast();
-  final _fraudAlertsController = StreamController<List<FraudAlertModel>>.broadcast();
-  final _verificationsController = StreamController<List<VerificationRequest>>.broadcast();
+  final _pricingRulesController =
+      StreamController<List<PricingRule>>.broadcast();
+  final _providerConfigsController =
+      StreamController<List<ProviderConfigModel>>.broadcast();
+  final _fraudAlertsController =
+      StreamController<List<FraudAlertModel>>.broadcast();
+  final _verificationsController =
+      StreamController<List<VerificationRequest>>.broadcast();
   final _adminProfitController = StreamController<AdminProfitModel>.broadcast();
   double _adminWithdrawnProfit = 0.0;
   List<String> _authorizedWithdrawalAdmins = [];
-  final _authorizedAdminsController = StreamController<List<String>>.broadcast();
+  final _authorizedAdminsController =
+      StreamController<List<String>>.broadcast();
 
   double _withdrawalFeePercentage = 1.5;
   final _withdrawalFeeController = StreamController<double>.broadcast();
+
+  double _usdToGhsRate = PaystackService.defaultUsdToGhsRate;
+  final _fxRateController = StreamController<double>.broadcast();
 
   Map<String, String> _socialLinks = {
     'instagram': 'https://instagram.com',
     'facebook': 'https://facebook.com',
     'x': 'https://x.com',
+    'tiktok': 'https://tiktok.com',
+    'telegram': 'https://t.me',
   };
-  final _socialLinksController = StreamController<Map<String, String>>.broadcast();
+  final _socialLinksController =
+      StreamController<Map<String, String>>.broadcast();
 
   String _supportEmail = 'support@simsdey.com';
   final _supportEmailController = StreamController<String>.broadcast();
@@ -288,24 +367,44 @@ class FirestoreService {
     try {
       final prefs = await SharedPreferences.getInstance();
       _adminWithdrawnProfit = prefs.getDouble('admin_withdrawn_profit') ?? 0.0;
-      final cachedEmails = prefs.getStringList('admin_authorized_withdrawal_emails');
+      final cachedEmails = prefs.getStringList(
+        'admin_authorized_withdrawal_emails',
+      );
       if (cachedEmails != null && cachedEmails.isNotEmpty) {
         _authorizedWithdrawalAdmins = cachedEmails;
-        _authorizedAdminsController.add(List.unmodifiable(_authorizedWithdrawalAdmins));
+        _authorizedAdminsController.add(
+          List.unmodifiable(_authorizedWithdrawalAdmins),
+        );
       }
-      _withdrawalFeePercentage = prefs.getDouble('admin_withdrawal_fee_pct') ?? 1.5;
-      _supportEmail = prefs.getString('admin_support_email') ?? 'support@simsdey.com';
+      _withdrawalFeePercentage =
+          prefs.getDouble('admin_withdrawal_fee_pct') ?? 1.5;
+      final cachedFxRate = prefs.getDouble('admin_usd_to_ghs_rate');
+      if (cachedFxRate != null && cachedFxRate > 0) {
+        _usdToGhsRate = cachedFxRate;
+        PaystackService.setLiveUsdToGhsRate(cachedFxRate);
+      }
+      _supportEmail =
+          prefs.getString('admin_support_email') ?? 'support@simsdey.com';
       final cachedIg = prefs.getString('admin_social_ig');
       final cachedFb = prefs.getString('admin_social_fb');
       final cachedX = prefs.getString('admin_social_x');
-      if (cachedIg != null || cachedFb != null || cachedX != null) {
+      final cachedTt = prefs.getString('admin_social_tt');
+      final cachedTg = prefs.getString('admin_social_tg');
+      if (cachedIg != null ||
+          cachedFb != null ||
+          cachedX != null ||
+          cachedTt != null ||
+          cachedTg != null) {
         _socialLinks = {
           'instagram': cachedIg ?? _socialLinks['instagram']!,
           'facebook': cachedFb ?? _socialLinks['facebook']!,
           'x': cachedX ?? _socialLinks['x']!,
+          'tiktok': cachedTt ?? _socialLinks['tiktok']!,
+          'telegram': cachedTg ?? _socialLinks['telegram']!,
         };
       }
       _withdrawalFeeController.add(_withdrawalFeePercentage);
+      _fxRateController.add(_usdToGhsRate);
       _socialLinksController.add(Map.unmodifiable(_socialLinks));
       _supportEmailController.add(_supportEmail);
       _adminProfitController.add(getAdminProfitSummary());
@@ -313,10 +412,15 @@ class FirestoreService {
 
     if (Firebase.apps.isNotEmpty) {
       try {
-        final doc = await FirebaseFirestore.instance.collection('admin_stats').doc('profit').get();
+        final doc = await FirebaseFirestore.instance
+            .collection('admin_stats')
+            .doc('profit')
+            .get();
         if (doc.exists && doc.data() != null) {
-          final cloudWithdrawn = (doc.data()!['withdrawnProfit'] as num?)?.toDouble();
-          if (cloudWithdrawn != null && cloudWithdrawn >= _adminWithdrawnProfit) {
+          final cloudWithdrawn = (doc.data()!['withdrawnProfit'] as num?)
+              ?.toDouble();
+          if (cloudWithdrawn != null &&
+              cloudWithdrawn >= _adminWithdrawnProfit) {
             _adminWithdrawnProfit = cloudWithdrawn;
             _adminProfitController.add(getAdminProfitSummary());
           }
@@ -324,7 +428,10 @@ class FirestoreService {
       } catch (_) {}
 
       try {
-        final permDoc = await FirebaseFirestore.instance.collection('admin_settings').doc('withdrawal_permissions').get();
+        final permDoc = await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('withdrawal_permissions')
+            .get();
         if (permDoc.exists && permDoc.data() != null) {
           final list = (permDoc.data()!['authorizedEmails'] as List<dynamic>?)
               ?.map((e) => e.toString().trim().toLowerCase())
@@ -332,10 +439,14 @@ class FirestoreService {
               .toList();
           if (list != null && list.isNotEmpty) {
             _authorizedWithdrawalAdmins = list;
-            _authorizedAdminsController.add(List.unmodifiable(_authorizedWithdrawalAdmins));
+            _authorizedAdminsController.add(
+              List.unmodifiable(_authorizedWithdrawalAdmins),
+            );
           }
-          final fee = (permDoc.data()!['withdrawalFeePercentage'] as num?)?.toDouble()
-              ?? (permDoc.data()!['feePercentage'] as num?)?.toDouble();
+          final fee =
+              (permDoc.data()!['withdrawalFeePercentage'] as num?)
+                  ?.toDouble() ??
+              (permDoc.data()!['feePercentage'] as num?)?.toDouble();
           if (fee != null && fee >= 0) {
             _withdrawalFeePercentage = fee;
             _withdrawalFeeController.add(_withdrawalFeePercentage);
@@ -344,56 +455,130 @@ class FirestoreService {
       } catch (_) {}
 
       try {
-        FirebaseFirestore.instance.collection('admin_stats').doc('profit').snapshots().listen((snap) {
-          if (snap.exists && snap.data() != null) {
-            final cloudWithdrawn = (snap.data()!['withdrawnProfit'] as num?)?.toDouble();
-            if (cloudWithdrawn != null && cloudWithdrawn != _adminWithdrawnProfit) {
-              _adminWithdrawnProfit = cloudWithdrawn;
-              _adminProfitController.add(getAdminProfitSummary());
-            }
-          }
-        });
+        FirebaseFirestore.instance
+            .collection('admin_stats')
+            .doc('profit')
+            .snapshots()
+            .listen((snap) {
+              if (snap.exists && snap.data() != null) {
+                final cloudWithdrawn = (snap.data()!['withdrawnProfit'] as num?)
+                    ?.toDouble();
+                if (cloudWithdrawn != null &&
+                    cloudWithdrawn != _adminWithdrawnProfit) {
+                  _adminWithdrawnProfit = cloudWithdrawn;
+                  _adminProfitController.add(getAdminProfitSummary());
+                }
+              }
+            });
       } catch (_) {}
 
       try {
-        FirebaseFirestore.instance.collection('admin_settings').doc('withdrawal_permissions').snapshots().listen((snap) {
-          if (snap.exists && snap.data() != null) {
-            final fee = (snap.data()!['withdrawalFeePercentage'] as num?)?.toDouble()
-                ?? (snap.data()!['feePercentage'] as num?)?.toDouble();
-            if (fee != null && fee >= 0) {
-              _withdrawalFeePercentage = fee;
-              _withdrawalFeeController.add(_withdrawalFeePercentage);
-            }
+        final fxDoc = await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('fx_rates')
+            .get();
+        if (fxDoc.exists && fxDoc.data() != null) {
+          final rate = (fxDoc.data()!['usdToGhsRate'] as num?)?.toDouble();
+          if (rate != null && rate > 0) {
+            _usdToGhsRate = rate;
+            PaystackService.setLiveUsdToGhsRate(rate);
+            _fxRateController.add(rate);
           }
-        });
+        }
       } catch (_) {}
 
       try {
-        FirebaseFirestore.instance.collection('admin_settings').doc('app_downloads').snapshots().listen((snap) {
-          if (snap.exists && snap.data() != null) {
-            final data = snap.data()!;
-            _socialLinks = {
-              'instagram': data['instagramUrl']?.toString() ?? _socialLinks['instagram']!,
-              'facebook': data['facebookUrl']?.toString() ?? _socialLinks['facebook']!,
-              'x': data['xUrl']?.toString() ?? _socialLinks['x']!,
-            };
-            _socialLinksController.add(Map.unmodifiable(_socialLinks));
-          }
-        });
+        FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('fx_rates')
+            .snapshots()
+            .listen((snap) {
+              if (snap.exists && snap.data() != null) {
+                final rate = (snap.data()!['usdToGhsRate'] as num?)?.toDouble();
+                if (rate != null && rate > 0 && rate != _usdToGhsRate) {
+                  _usdToGhsRate = rate;
+                  PaystackService.setLiveUsdToGhsRate(rate);
+                  _fxRateController.add(rate);
+                }
+              }
+            });
       } catch (_) {}
 
       try {
-        FirebaseFirestore.instance.collection('admin_settings').doc('support_email').snapshots().listen((snap) {
-          if (snap.exists && snap.data() != null) {
-            final email = snap.data()!['supportEmail']?.toString() ?? snap.data()!['email']?.toString();
-            if (email != null && email.isNotEmpty && email != _supportEmail) {
-              _supportEmail = email.trim().toLowerCase();
-              _supportEmailController.add(_supportEmail);
-            }
-          }
-        });
+        FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('withdrawal_permissions')
+            .snapshots()
+            .listen((snap) {
+              if (snap.exists && snap.data() != null) {
+                final fee =
+                    (snap.data()!['withdrawalFeePercentage'] as num?)
+                        ?.toDouble() ??
+                    (snap.data()!['feePercentage'] as num?)?.toDouble();
+                if (fee != null && fee >= 0) {
+                  _withdrawalFeePercentage = fee;
+                  _withdrawalFeeController.add(_withdrawalFeePercentage);
+                }
+              }
+            });
+      } catch (_) {}
+
+      try {
+        FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('app_downloads')
+            .snapshots()
+            .listen((snap) {
+              if (snap.exists && snap.data() != null) {
+                final data = snap.data()!;
+                _socialLinks = {
+                  'instagram':
+                      data['instagramUrl']?.toString() ??
+                      _socialLinks['instagram']!,
+                  'facebook':
+                      data['facebookUrl']?.toString() ??
+                      _socialLinks['facebook']!,
+                  'x': data['xUrl']?.toString() ?? _socialLinks['x']!,
+                  'tiktok':
+                      data['tiktokUrl']?.toString() ?? _socialLinks['tiktok']!,
+                  'telegram':
+                      data['telegramUrl']?.toString() ??
+                      _socialLinks['telegram']!,
+                };
+                _socialLinksController.add(Map.unmodifiable(_socialLinks));
+              }
+            });
+      } catch (_) {}
+
+      try {
+        FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('support_email')
+            .snapshots()
+            .listen((snap) {
+              if (snap.exists && snap.data() != null) {
+                final email =
+                    snap.data()!['supportEmail']?.toString() ??
+                    snap.data()!['email']?.toString();
+                if (email != null &&
+                    email.isNotEmpty &&
+                    email != _supportEmail) {
+                  _supportEmail = email.trim().toLowerCase();
+                  _supportEmailController.add(_supportEmail);
+                }
+              }
+            });
       } catch (_) {}
     }
+  }
+
+  static bool _isRetiredProvider(ProviderConfigModel p) {
+    final hay =
+        '${p.providerName} ${p.id} ${p.displayName}'.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return hay.contains('pvadeals') ||
+        hay.contains('smspool') ||
+        hay.contains('grizzlysms') ||
+        hay.contains('twilio');
   }
 
   Future<void> _initProviderConfigsPersistence() async {
@@ -402,14 +587,18 @@ class FirestoreService {
       final prefs = await SharedPreferences.getInstance();
       for (int i = 0; i < _providerConfigs.length; i++) {
         final prov = _providerConfigs[i];
-        final raw = prefs.getString('provider_config_${prov.id}') ??
+        final raw =
+            prefs.getString('provider_config_${prov.id}') ??
             prefs.getString('provider_config_${prov.providerName}');
         if (raw != null && raw.isNotEmpty) {
           final map = jsonDecode(raw) as Map<String, dynamic>;
           final cachedProv = ProviderConfigModel.fromMap(map, prov.id);
           // Preserve active key if local cache was empty
           if (cachedProv.apiKey.isEmpty && prov.apiKey.isNotEmpty) {
-            _providerConfigs[i] = cachedProv.copyWith(apiKey: prov.apiKey, status: prov.status);
+            _providerConfigs[i] = cachedProv.copyWith(
+              apiKey: prov.apiKey,
+              status: prov.status,
+            );
           } else {
             _providerConfigs[i] = cachedProv;
           }
@@ -417,23 +606,37 @@ class FirestoreService {
       }
       _providerConfigsController.add(List.unmodifiable(_providerConfigs));
     } catch (e) {
-      debugPrint('[FirestoreService] SharedPreferences provider config init error: $e');
+      debugPrint(
+        '[FirestoreService] SharedPreferences provider config init error: $e',
+      );
     }
 
     // 2. Fetch latest live cloud configs from Cloud Firestore
     if (Firebase.apps.isNotEmpty) {
       try {
-        final snap = await FirebaseFirestore.instance.collection('provider_configs').get();
+        final snap = await FirebaseFirestore.instance
+            .collection('provider_configs')
+            .get();
         if (snap.docs.isNotEmpty) {
           for (final doc in snap.docs) {
             final cloudProv = ProviderConfigModel.fromMap(doc.data(), doc.id);
+            if (_isRetiredProvider(cloudProv)) {
+              doc.reference.delete().catchError((_) {});
+              continue;
+            }
             final idx = _providerConfigs.indexWhere(
-              (p) => p.id == cloudProv.id || p.providerName == cloudProv.providerName,
+              (p) =>
+                  p.id == cloudProv.id ||
+                  p.providerName == cloudProv.providerName,
             );
             if (idx != -1) {
               // Preserve active key if cloud doc was empty
-              if (cloudProv.apiKey.isEmpty && _providerConfigs[idx].apiKey.isNotEmpty) {
-                _providerConfigs[idx] = cloudProv.copyWith(apiKey: _providerConfigs[idx].apiKey, status: _providerConfigs[idx].status);
+              if (cloudProv.apiKey.isEmpty &&
+                  _providerConfigs[idx].apiKey.isNotEmpty) {
+                _providerConfigs[idx] = cloudProv.copyWith(
+                  apiKey: _providerConfigs[idx].apiKey,
+                  status: _providerConfigs[idx].status,
+                );
               } else {
                 _providerConfigs[idx] = cloudProv;
               }
@@ -444,15 +647,16 @@ class FirestoreService {
           _providerConfigsController.add(List.unmodifiable(_providerConfigs));
         }
       } catch (e) {
-        debugPrint('[FirestoreService] Cloud Firestore provider configs fetch error: $e');
+        debugPrint(
+          '[FirestoreService] Cloud Firestore provider configs fetch error: $e',
+        );
       }
     }
 
     // 3. Sync Paystack keys if configured
-    final paystackProv = _providerConfigs.cast<ProviderConfigModel?>().firstWhere(
-      (p) => p?.providerName == 'paystack',
-      orElse: () => null,
-    );
+    final paystackProv = _providerConfigs
+        .cast<ProviderConfigModel?>()
+        .firstWhere((p) => p?.providerName == 'paystack', orElse: () => null);
     if (paystackProv != null) {
       PaystackService.syncFromProviderConfig(paystackProv);
     }
@@ -472,7 +676,9 @@ class FirestoreService {
     _supportMessagesController.add(List.unmodifiable(_supportMessages));
     _supportSessionsController.add(List.unmodifiable(_supportSessions));
     _withdrawalMethodsController.add(List.unmodifiable(_withdrawalMethods));
-    _phoneWithdrawalCountriesController.add(List.unmodifiable(_phoneWithdrawalCountries));
+    _phoneWithdrawalCountriesController.add(
+      List.unmodifiable(_phoneWithdrawalCountries),
+    );
     _usersController.add(List.unmodifiable(_users));
     _notificationsController.add(List.unmodifiable(_notifications));
   }
@@ -489,9 +695,14 @@ class FirestoreService {
             .collection('wallets')
             .doc(userId)
             .snapshots()
-            .map((doc) => doc.exists
-                ? WalletModel.fromMap(doc.data()!, doc.id)
-                : _getOrCreateWallet(userId));
+            .map((doc) {
+              if (doc.exists && doc.data() != null) {
+                final wallet = WalletModel.fromMap(doc.data()!, doc.id);
+                _wallets[userId] = wallet;
+                return wallet;
+              }
+              return _getOrCreateWallet(userId);
+            });
         return;
       } catch (e) {
         debugPrint('watchWallet firestore stream: $e');
@@ -507,7 +718,11 @@ class FirestoreService {
         yield* FirebaseFirestore.instance
             .collection('users')
             .snapshots()
-            .map((snap) => snap.docs.map((d) => UserModel.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => UserModel.fromMap(d.data(), d.id))
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('watchAllUsers firestore stream: $e');
@@ -525,7 +740,9 @@ class FirestoreService {
             .where('userId', isEqualTo: userId)
             .snapshots()
             .map((snap) {
-              final list = snap.docs.map((d) => TransactionModel.fromMap(d.data(), d.id)).toList();
+              final list = snap.docs
+                  .map((d) => TransactionModel.fromMap(d.data(), d.id))
+                  .toList();
               list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
               return list;
             });
@@ -534,8 +751,12 @@ class FirestoreService {
         debugPrint('watchTransactions firestore stream: $e');
       }
     }
-    yield List.unmodifiable(_transactions.where((t) => t.userId == userId).toList());
-    yield* _transactionsController.stream.map((list) => list.where((t) => t.userId == userId).toList());
+    yield List.unmodifiable(
+      _transactions.where((t) => t.userId == userId).toList(),
+    );
+    yield* _transactionsController.stream.map(
+      (list) => list.where((t) => t.userId == userId).toList(),
+    );
   }
 
   Stream<List<ESimOrder>> watchESims(String userId) async* {
@@ -545,14 +766,22 @@ class FirestoreService {
             .collection('esim_orders')
             .where('userId', isEqualTo: userId)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => ESimOrder.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => ESimOrder.fromMap(d.data(), d.id))
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('watchESims firestore stream: $e');
       }
     }
-    yield List.unmodifiable(_esimOrders.where((o) => o.userId == userId).toList());
-    yield* _esimsController.stream.map((list) => list.where((o) => o.userId == userId).toList());
+    yield List.unmodifiable(
+      _esimOrders.where((o) => o.userId == userId).toList(),
+    );
+    yield* _esimsController.stream.map(
+      (list) => list.where((o) => o.userId == userId).toList(),
+    );
   }
 
   Stream<List<RentedNumber>> watchRentedNumbers(String userId) async* {
@@ -562,24 +791,139 @@ class FirestoreService {
             .collection('phone_numbers')
             .where('userId', isEqualTo: userId)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => RentedNumber.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => RentedNumber.fromMap(d.data(), d.id))
+                  .where((n) => n.status != NumberStatus.cancelled)
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('watchRentedNumbers firestore stream: $e');
       }
     }
-    yield List.unmodifiable(_rentedNumbers.where((n) => n.userId == userId).toList());
-    yield* _numbersController.stream.map((list) => list.where((n) => n.userId == userId).toList());
+    yield List.unmodifiable(
+      _rentedNumbers
+          .where((n) => n.userId == userId && n.status != NumberStatus.cancelled)
+          .toList(),
+    );
+    yield* _numbersController.stream.map(
+      (list) => list
+          .where((n) => n.userId == userId && n.status != NumberStatus.cancelled)
+          .toList(),
+    );
   }
 
   Stream<List<Conversation>> watchConversations(String userId) async* {
-    yield List.unmodifiable(_conversations.where((c) => c.userId == userId).toList());
-    yield* _conversationsController.stream.map((list) => list.where((c) => c.userId == userId).toList());
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        yield* FirebaseFirestore.instance
+            .collection('conversations')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((snap) {
+              final list = snap.docs
+                  .map((d) => Conversation.fromMap(d.data(), d.id))
+                  .toList()
+                ..sort(
+                  (a, b) => b.lastMessageTimestamp.compareTo(
+                    a.lastMessageTimestamp,
+                  ),
+                );
+              return list;
+            });
+        return;
+      } catch (e) {
+        debugPrint('watchConversations firestore stream: $e');
+      }
+    }
+    yield List.unmodifiable(
+      _conversations.where((c) => c.userId == userId).toList(),
+    );
+    yield* _conversationsController.stream.map(
+      (list) => list.where((c) => c.userId == userId).toList(),
+    );
+  }
+
+  Stream<List<SmsMessage>> watchMessages(
+    String userId,
+    String conversationId,
+  ) async* {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        yield* FirebaseFirestore.instance
+            .collection('messages')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((snap) {
+              final list = snap.docs
+                  .map((d) => SmsMessage.fromMap(d.data(), d.id))
+                  .where((m) => m.conversationId == conversationId)
+                  .toList()
+                ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+              return list;
+            });
+        return;
+      } catch (e) {
+        debugPrint('watchMessages firestore stream: $e');
+      }
+    }
+    yield List.unmodifiable(_messagesByConv[conversationId] ?? []);
+    yield* _messagesController.stream.map(
+      (map) => List<SmsMessage>.unmodifiable(map[conversationId] ?? []),
+    );
   }
 
   Stream<List<CallRecord>> watchCallRecords(String userId) async* {
-    yield List.unmodifiable(_callRecords.where((c) => c.userId == userId).toList());
-    yield* _callsController.stream.map((list) => list.where((c) => c.userId == userId).toList());
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        yield* FirebaseFirestore.instance
+            .collection('calls')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((snap) {
+              final list = snap.docs
+                  .map((d) => CallRecord.fromMap(d.data(), d.id))
+                  .toList()
+                ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+              return list;
+            });
+        return;
+      } catch (e) {
+        debugPrint('watchCallRecords firestore stream: $e');
+      }
+    }
+    yield List.unmodifiable(
+      _callRecords.where((c) => c.userId == userId).toList(),
+    );
+    yield* _callsController.stream.map(
+      (list) => list.where((c) => c.userId == userId).toList(),
+    );
+  }
+
+  Stream<CallRecord?> watchCallRecord(String callId) async* {
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        yield* FirebaseFirestore.instance
+            .collection('calls')
+            .doc(callId)
+            .snapshots()
+            .map(
+              (snap) => snap.exists && snap.data() != null
+                  ? CallRecord.fromMap(snap.data()!, snap.id)
+                  : null,
+            );
+        return;
+      } catch (e) {
+        debugPrint('watchCallRecord firestore stream: $e');
+      }
+    }
+    for (final r in _callRecords) {
+      if (r.id == callId) {
+        yield r;
+        break;
+      }
+    }
   }
 
   Stream<List<PricingRule>> watchPricingRules() async* {
@@ -595,60 +939,73 @@ class FirestoreService {
         yield* FirebaseFirestore.instance
             .collection('provider_configs')
             .snapshots()
+            .handleError((e) {
+              debugPrint('watchProviderConfigs firestore stream error: $e');
+            })
             .map((snapshot) {
-          final firestoreConfigs = snapshot.docs
-              .map((doc) => ProviderConfigModel.fromMap(doc.data(), doc.id))
-              .toList();
+              final firestoreConfigs = snapshot.docs
+                  .map((doc) => ProviderConfigModel.fromMap(doc.data(), doc.id))
+                  .toList();
 
-          final merged = List<ProviderConfigModel>.from(_providerConfigs);
-          for (final fc in firestoreConfigs) {
-            final idx = merged.indexWhere(
-              (p) => p.id == fc.id || p.providerName == fc.providerName,
-            );
-            if (idx != -1) {
-              if (fc.apiKey.isEmpty && merged[idx].apiKey.isNotEmpty) {
-                merged[idx] = fc.copyWith(apiKey: merged[idx].apiKey, status: merged[idx].status);
-              } else {
-                merged[idx] = fc;
+              final merged = List<ProviderConfigModel>.from(_providerConfigs);
+              for (final fc in firestoreConfigs) {
+                if (_isRetiredProvider(fc)) {
+                  continue;
+                }
+                final idx = merged.indexWhere(
+                  (p) => p.id == fc.id || p.providerName == fc.providerName,
+                );
+                if (idx != -1) {
+                  if (fc.apiKey.isEmpty && merged[idx].apiKey.isNotEmpty) {
+                    merged[idx] = fc.copyWith(
+                      apiKey: merged[idx].apiKey,
+                      status: merged[idx].status,
+                    );
+                  } else {
+                    merged[idx] = fc;
+                  }
+                } else {
+                  merged.add(fc);
+                }
               }
-            } else {
-              merged.add(fc);
-            }
-          }
 
-          // Keep in-memory cache synchronized
-          for (final item in merged) {
-            final idx = _providerConfigs.indexWhere(
-              (p) => p.id == item.id || p.providerName == item.providerName,
-            );
-            if (idx != -1) {
-              _providerConfigs[idx] = item;
-            } else {
-              _providerConfigs.add(item);
-            }
-          }
+              // Keep in-memory cache synchronized
+              for (final item in merged) {
+                final idx = _providerConfigs.indexWhere(
+                  (p) => p.id == item.id || p.providerName == item.providerName,
+                );
+                if (idx != -1) {
+                  _providerConfigs[idx] = item;
+                } else {
+                  _providerConfigs.add(item);
+                }
+              }
 
-          // Keep PaystackService keys in sync
-          final paystack = merged.cast<ProviderConfigModel?>().firstWhere(
-            (p) => p?.providerName == 'paystack',
-            orElse: () => null,
-          );
-          if (paystack != null && (paystack.apiSecret.isNotEmpty || paystack.apiKey.isNotEmpty)) {
-            PaystackService.syncFromProviderConfig(paystack);
-          }
+              // Keep PaystackService keys in sync
+              final paystack = merged.cast<ProviderConfigModel?>().firstWhere(
+                (p) => p?.providerName == 'paystack',
+                orElse: () => null,
+              );
+              if (paystack != null &&
+                  (paystack.apiSecret.isNotEmpty ||
+                      paystack.apiKey.isNotEmpty)) {
+                PaystackService.syncFromProviderConfig(paystack);
+              }
 
-          return List.unmodifiable(merged);
-        });
+              return List.unmodifiable(merged);
+            });
         return;
       } catch (e) {
         debugPrint('watchProviderConfigs firestore stream error: $e');
       }
+      yield List.unmodifiable(_providerConfigs);
     }
 
     yield* _providerConfigsController.stream;
   }
 
-  List<ProviderConfigModel> get providerConfigs => List.unmodifiable(_providerConfigs);
+  List<ProviderConfigModel> get providerConfigs =>
+      List.unmodifiable(_providerConfigs);
 
   Stream<List<FraudAlertModel>> watchFraudAlerts() async* {
     yield List.unmodifiable(_fraudAlerts);
@@ -660,6 +1017,69 @@ class FirestoreService {
     yield* _verificationsController.stream;
   }
 
+  /// Applies an atomic wallet balance delta in Cloud Firestore so balances
+  /// cannot diverge from stale in-memory state across sessions or devices.
+  Future<WalletModel?> _applyFirestoreWalletDelta({
+    required String userId,
+    required double delta,
+    required TransactionModel tx,
+    bool createIfMissing = false,
+    bool clampAtZero = false,
+    bool ignoreFrozen = false,
+  }) async {
+    final db = FirebaseFirestore.instance;
+    final walletRef = db.collection('wallets').doc(userId);
+    final txRef = db.collection('transactions').doc(tx.id);
+
+    if (createIfMissing) {
+      final preSnap = await walletRef.get();
+      if (!preSnap.exists) {
+        await walletRef.set({
+          'userId': userId,
+          'balance': 0.0,
+          'currency': 'USD',
+          'isFrozen': false,
+          'lastUpdatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    }
+
+    return db.runTransaction<WalletModel?>((transaction) async {
+      final wDoc = await transaction.get(walletRef);
+      if (!wDoc.exists || wDoc.data() == null) {
+        return null;
+      }
+      final data = wDoc.data()!;
+      if (!ignoreFrozen && data['isFrozen'] == true) {
+        return null;
+      }
+      final currentBal = (data['balance'] as num?)?.toDouble() ?? 0.0;
+      if (!clampAtZero && delta < 0 && currentBal + 0.0001 < -delta) {
+        return null;
+      }
+      final rawNext = currentBal + delta;
+      final nextBal = rawNext <= 0.0
+          ? 0.0
+          : (rawNext * 100).roundToDouble() / 100.0;
+
+      transaction.update(walletRef, {
+        'balance': nextBal,
+        'lastUpdatedAt': FieldValue.serverTimestamp(),
+      });
+      transaction.set(txRef, tx.toMap());
+
+      final parsed = WalletModel.fromMap(data, wDoc.id);
+      return WalletModel(
+        id: parsed.id,
+        userId: parsed.userId.isNotEmpty ? parsed.userId : userId,
+        balance: nextBal,
+        currency: parsed.currency,
+        isFrozen: parsed.isFrozen,
+        lastUpdatedAt: DateTime.now(),
+      );
+    });
+  }
+
   // Wallet Operations (Atomic Multi-Tenant Simulation & Firestore Sync)
   Future<bool> depositWallet({
     required String userId,
@@ -668,14 +1088,6 @@ class FirestoreService {
   }) async {
     if (amount <= 0 || userId.isEmpty) return false;
     await Future.delayed(const Duration(milliseconds: 300));
-
-    final current = _getOrCreateWallet(userId);
-    final newBalance = current.balance + amount;
-    final updated = current.copyWith(
-      balance: (newBalance * 100).roundToDouble() / 100.0,
-      lastUpdatedAt: DateTime.now(),
-    );
-    _wallets[userId] = updated;
 
     final tx = TransactionModel(
       id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
@@ -686,24 +1098,37 @@ class FirestoreService {
       description: 'Deposit via $paymentMethod',
       createdAt: DateTime.now(),
     );
-    _transactions.insert(0, tx);
-
-    _walletController.add(updated);
-    _transactionsController.add(List.unmodifiable(_transactions));
 
     if (Firebase.apps.isNotEmpty) {
       try {
-        await FirebaseFirestore.instance.collection('wallets').doc(userId).set(
-          {
-            'balance': FieldValue.increment(amount),
-            'lastUpdatedAt': FieldValue.serverTimestamp(),
-          },
-          SetOptions(merge: true),
+        final updated = await _applyFirestoreWalletDelta(
+          userId: userId,
+          delta: amount,
+          tx: tx,
+          createIfMissing: true,
         );
-        await FirebaseFirestore.instance.collection('transactions').doc(tx.id).set(tx.toMap());
+        if (updated == null) return false;
+
+        _wallets[userId] = updated;
+        _transactions.insert(0, tx);
+        _walletController.add(updated);
+        _transactionsController.add(List.unmodifiable(_transactions));
       } catch (e) {
         debugPrint('depositWallet firestore sync: $e');
+        return false;
       }
+    } else {
+      final current = _getOrCreateWallet(userId);
+      if (current.isFrozen) return false;
+      final newBalance = current.balance + amount;
+      final updated = current.copyWith(
+        balance: (newBalance * 100).roundToDouble() / 100.0,
+        lastUpdatedAt: DateTime.now(),
+      );
+      _wallets[userId] = updated;
+      _transactions.insert(0, tx);
+      _walletController.add(updated);
+      _transactionsController.add(List.unmodifiable(_transactions));
     }
 
     // Trigger global notification
@@ -712,7 +1137,8 @@ class FirestoreService {
         id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
         userId: userId,
         title: 'Wallet Funded',
-        body: 'Successfully added \$${amount.toStringAsFixed(2)} USD via $paymentMethod.',
+        body:
+            'Successfully added \$${amount.toStringAsFixed(2)} USD via $paymentMethod.',
         type: 'deposit',
         createdAt: DateTime.now(),
         actionRoute: '/wallet',
@@ -730,16 +1156,7 @@ class FirestoreService {
     String? referenceId,
     double fee = 0.0,
   }) async {
-    if (userId.isEmpty) return false;
-    final current = _getOrCreateWallet(userId);
-    if (current.balance < amount) return false;
-
-    final newBalance = current.balance - amount;
-    final updated = current.copyWith(
-      balance: (newBalance * 100).roundToDouble() / 100.0,
-      lastUpdatedAt: DateTime.now(),
-    );
-    _wallets[userId] = updated;
+    if (userId.isEmpty || amount < 0) return false;
 
     final tx = TransactionModel(
       id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
@@ -752,25 +1169,43 @@ class FirestoreService {
       createdAt: DateTime.now(),
       fee: fee,
     );
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final updated = await _applyFirestoreWalletDelta(
+          userId: userId,
+          delta: -amount,
+          tx: tx,
+        );
+        if (updated == null) return false;
+
+        _wallets[userId] = updated;
+        _transactions.insert(0, tx);
+        _walletController.add(updated);
+        _transactionsController.add(List.unmodifiable(_transactions));
+        return true;
+      } catch (e) {
+        debugPrint('deductWallet firestore transaction: $e');
+        return false;
+      }
+    }
+
+    final current = _getOrCreateWallet(userId);
+    if (current.isFrozen) return false;
+    if (current.balance + 0.0001 < amount) return false;
+
+    final newBalance = current.balance - amount;
+    final clampedBalance =
+        newBalance <= 0.0 ? 0.0 : (newBalance * 100).roundToDouble() / 100.0;
+    final updated = current.copyWith(
+      balance: clampedBalance,
+      lastUpdatedAt: DateTime.now(),
+    );
+    _wallets[userId] = updated;
     _transactions.insert(0, tx);
 
     _walletController.add(updated);
     _transactionsController.add(List.unmodifiable(_transactions));
-
-    if (Firebase.apps.isNotEmpty) {
-      try {
-        await FirebaseFirestore.instance.collection('wallets').doc(userId).set(
-          {
-            'balance': FieldValue.increment(-amount),
-            'lastUpdatedAt': FieldValue.serverTimestamp(),
-          },
-          SetOptions(merge: true),
-        );
-        await FirebaseFirestore.instance.collection('transactions').doc(tx.id).set(tx.toMap());
-      } catch (e) {
-        debugPrint('deductWallet firestore sync: $e');
-      }
-    }
     return true;
   }
 
@@ -791,7 +1226,11 @@ class FirestoreService {
     );
   }
 
-  Future<void> updateUserAccountStatus(String userId, AccountStatus status, {String? reason}) async {
+  Future<void> updateUserAccountStatus(
+    String userId,
+    AccountStatus status, {
+    String? reason,
+  }) async {
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx != -1) {
       _users[idx] = _users[idx].copyWith(
@@ -803,9 +1242,7 @@ class FirestoreService {
     }
     if (Firebase.apps.isNotEmpty) {
       try {
-        final updateData = <String, dynamic>{
-          'accountStatus': status.name,
-        };
+        final updateData = <String, dynamic>{'accountStatus': status.name};
         if (reason != null && reason.isNotEmpty) {
           updateData['complianceNotes'] = reason;
           updateData['blockReason'] = reason;
@@ -824,7 +1261,9 @@ class FirestoreService {
   Future<void> submitSupportAppeal(Map<String, dynamic> appealData) async {
     if (Firebase.apps.isNotEmpty) {
       try {
-        final appealId = appealData['id'] as String? ?? 'appeal-${DateTime.now().millisecondsSinceEpoch}';
+        final appealId =
+            appealData['id'] as String? ??
+            'appeal-${DateTime.now().millisecondsSinceEpoch}';
         await FirebaseFirestore.instance
             .collection('support_appeals')
             .doc(appealId)
@@ -835,16 +1274,11 @@ class FirestoreService {
     }
   }
 
-  Future<void> adjustUserBalance(String userId, double amount, String reason) async {
-    final currentWallet = _getOrCreateWallet(userId);
-    final newBalance = (currentWallet.balance + amount * 100).roundToDouble() / 100.0;
-    final updated = currentWallet.copyWith(
-      balance: newBalance < 0 ? 0.0 : newBalance,
-      lastUpdatedAt: DateTime.now(),
-    );
-    _wallets[userId] = updated;
-    _walletController.add(updated);
-
+  Future<void> adjustUserBalance(
+    String userId,
+    double amount,
+    String reason,
+  ) async {
     final tx = TransactionModel(
       id: 'tx-${DateTime.now().millisecondsSinceEpoch}',
       userId: userId,
@@ -854,29 +1288,49 @@ class FirestoreService {
       description: 'Admin balance adjustment: $reason',
       createdAt: DateTime.now(),
     );
-    _transactions.insert(0, tx);
-    _transactionsController.add(List.unmodifiable(_transactions));
 
     if (Firebase.apps.isNotEmpty) {
       try {
-        final walletRef = FirebaseFirestore.instance.collection('wallets').doc(userId);
-        await walletRef.set({
-          'balance': FieldValue.increment(amount),
-          'lastUpdatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-
-        await FirebaseFirestore.instance.collection('transactions').doc(tx.id).set(tx.toMap());
+        final updated = await _applyFirestoreWalletDelta(
+          userId: userId,
+          delta: amount,
+          tx: tx,
+          createIfMissing: amount > 0,
+          clampAtZero: true,
+          ignoreFrozen: true,
+        );
+        if (updated != null) {
+          _wallets[userId] = updated;
+          _transactions.insert(0, tx);
+          _walletController.add(updated);
+          _transactionsController.add(List.unmodifiable(_transactions));
+        }
       } catch (e) {
         debugPrint('adjustUserBalance firestore: $e');
       }
+    } else {
+      final currentWallet = _getOrCreateWallet(userId);
+      final newBalance =
+          ((currentWallet.balance + amount) * 100).roundToDouble() / 100.0;
+      final updated = currentWallet.copyWith(
+        balance: newBalance < 0 ? 0.0 : newBalance,
+        lastUpdatedAt: DateTime.now(),
+      );
+      _wallets[userId] = updated;
+      _walletController.add(updated);
+      _transactions.insert(0, tx);
+      _transactionsController.add(List.unmodifiable(_transactions));
     }
 
     addNotification(
       NotificationModel(
         id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
         userId: userId,
-        title: amount >= 0 ? 'Wallet Credited by Admin' : 'Wallet Adjusted by Admin',
-        body: 'Your balance was adjusted by \$${amount.abs().toStringAsFixed(2)} USD ($reason).',
+        title: amount >= 0
+            ? 'Wallet Credited by Admin'
+            : 'Wallet Adjusted by Admin',
+        body:
+            'Your balance was adjusted by \$${amount.abs().toStringAsFixed(2)} USD ($reason).',
         type: 'deposit',
         createdAt: DateTime.now(),
         actionRoute: '/wallet',
@@ -885,7 +1339,9 @@ class FirestoreService {
   }
 
   // Withdrawal / Payout Method Operations (Stored globally in Cloud Firestore)
-  Stream<List<WithdrawalMethodModel>> watchWithdrawalMethods(String userId) async* {
+  Stream<List<WithdrawalMethodModel>> watchWithdrawalMethods(
+    String userId,
+  ) async* {
     if (Firebase.apps.isNotEmpty && userId.isNotEmpty) {
       try {
         yield* FirebaseFirestore.instance
@@ -895,19 +1351,22 @@ class FirestoreService {
             .orderBy('createdAt', descending: true)
             .snapshots()
             .map((snapshot) {
-          return snapshot.docs.map((doc) {
-            return WithdrawalMethodModel.fromMap(doc.data());
-          }).toList();
-        });
+              return snapshot.docs.map((doc) {
+                return WithdrawalMethodModel.fromMap(doc.data());
+              }).toList();
+            });
         return;
       } catch (e) {
         debugPrint('[FirestoreService] Error watching withdrawal methods: $e');
       }
     }
     // Fallback stream for unit tests and offline fast responsiveness
-    yield List.unmodifiable(_withdrawalMethods.where((m) => m.userId == userId).toList());
-    yield* _withdrawalMethodsController.stream
-        .map((list) => list.where((m) => m.userId == userId).toList());
+    yield List.unmodifiable(
+      _withdrawalMethods.where((m) => m.userId == userId).toList(),
+    );
+    yield* _withdrawalMethodsController.stream.map(
+      (list) => list.where((m) => m.userId == userId).toList(),
+    );
   }
 
   Future<void> saveWithdrawalMethod(WithdrawalMethodModel method) async {
@@ -915,7 +1374,9 @@ class FirestoreService {
     if (method.isDefault) {
       for (int i = 0; i < _withdrawalMethods.length; i++) {
         if (_withdrawalMethods[i].userId == method.userId) {
-          _withdrawalMethods[i] = _withdrawalMethods[i].copyWith(isDefault: false);
+          _withdrawalMethods[i] = _withdrawalMethods[i].copyWith(
+            isDefault: false,
+          );
         }
       }
     }
@@ -937,7 +1398,9 @@ class FirestoreService {
   }
 
   Future<void> deleteWithdrawalMethod(String userId, String methodId) async {
-    _withdrawalMethods.removeWhere((m) => m.id == methodId && m.userId == userId);
+    _withdrawalMethods.removeWhere(
+      (m) => m.id == methodId && m.userId == userId,
+    );
     _withdrawalMethodsController.add(List.unmodifiable(_withdrawalMethods));
 
     if (Firebase.apps.isNotEmpty && userId.isNotEmpty) {
@@ -954,10 +1417,15 @@ class FirestoreService {
     }
   }
 
-  Future<void> setDefaultWithdrawalMethod(String userId, String methodId) async {
+  Future<void> setDefaultWithdrawalMethod(
+    String userId,
+    String methodId,
+  ) async {
     for (int i = 0; i < _withdrawalMethods.length; i++) {
       if (_withdrawalMethods[i].userId == userId) {
-        _withdrawalMethods[i] = _withdrawalMethods[i].copyWith(isDefault: _withdrawalMethods[i].id == methodId);
+        _withdrawalMethods[i] = _withdrawalMethods[i].copyWith(
+          isDefault: _withdrawalMethods[i].id == methodId,
+        );
       }
     }
     _withdrawalMethodsController.add(List.unmodifiable(_withdrawalMethods));
@@ -975,13 +1443,16 @@ class FirestoreService {
         }
         await batch.commit();
       } catch (e) {
-        debugPrint('[FirestoreService] Error setting default withdrawal method: $e');
+        debugPrint(
+          '[FirestoreService] Error setting default withdrawal method: $e',
+        );
       }
     }
   }
 
   // Phone Number / Mobile Money Withdrawal Allowed Countries Configuration
-  List<String> get phoneWithdrawalCountries => List.unmodifiable(_phoneWithdrawalCountries);
+  List<String> get phoneWithdrawalCountries =>
+      List.unmodifiable(_phoneWithdrawalCountries);
 
   Stream<List<String>> watchPhoneWithdrawalCountries() async* {
     if (Firebase.apps.isNotEmpty) {
@@ -991,20 +1462,24 @@ class FirestoreService {
             .doc('payout_config')
             .snapshots()
             .map((snapshot) {
-          if (snapshot.exists && snapshot.data() != null) {
-            final list = (snapshot.data()!['phone_withdrawal_countries'] as List<dynamic>?)
-                ?.map((e) => e.toString().toUpperCase().trim())
-                .toList();
-            if (list != null && list.isNotEmpty) {
-              _phoneWithdrawalCountries = list;
-              return list;
-            }
-          }
-          return _phoneWithdrawalCountries;
-        });
+              if (snapshot.exists && snapshot.data() != null) {
+                final list =
+                    (snapshot.data()!['phone_withdrawal_countries']
+                            as List<dynamic>?)
+                        ?.map((e) => e.toString().toUpperCase().trim())
+                        .toList();
+                if (list != null && list.isNotEmpty) {
+                  _phoneWithdrawalCountries = list;
+                  return list;
+                }
+              }
+              return _phoneWithdrawalCountries;
+            });
         return;
       } catch (e) {
-        debugPrint('[FirestoreService] Error watching phone withdrawal countries: $e');
+        debugPrint(
+          '[FirestoreService] Error watching phone withdrawal countries: $e',
+        );
       }
     }
     yield List.unmodifiable(_phoneWithdrawalCountries);
@@ -1012,12 +1487,18 @@ class FirestoreService {
   }
 
   Future<void> updatePhoneWithdrawalCountries(List<String> countries) async {
-    final normalized = countries.map((c) => c.toUpperCase().trim()).where((c) => c.isNotEmpty).toSet().toList();
+    final normalized = countries
+        .map((c) => c.toUpperCase().trim())
+        .where((c) => c.isNotEmpty)
+        .toSet()
+        .toList();
     if (!normalized.contains('GH')) {
       normalized.insert(0, 'GH'); // Ghana is default root
     }
     _phoneWithdrawalCountries = normalized;
-    _phoneWithdrawalCountriesController.add(List.unmodifiable(_phoneWithdrawalCountries));
+    _phoneWithdrawalCountriesController.add(
+      List.unmodifiable(_phoneWithdrawalCountries),
+    );
 
     if (Firebase.apps.isNotEmpty) {
       try {
@@ -1025,11 +1506,13 @@ class FirestoreService {
             .collection('admin_settings')
             .doc('payout_config')
             .set({
-          'phone_withdrawal_countries': _phoneWithdrawalCountries,
-          'updatedAt': DateTime.now().toIso8601String(),
-        }, SetOptions(merge: true));
+              'phone_withdrawal_countries': _phoneWithdrawalCountries,
+              'updatedAt': DateTime.now().toIso8601String(),
+            }, SetOptions(merge: true));
       } catch (e) {
-        debugPrint('[FirestoreService] Error updating phone withdrawal countries: $e');
+        debugPrint(
+          '[FirestoreService] Error updating phone withdrawal countries: $e',
+        );
       }
     }
   }
@@ -1095,9 +1578,279 @@ class FirestoreService {
   Future<void> toggleAutoRenew(String numberId, bool autoRenew) async {
     final index = _rentedNumbers.indexWhere((n) => n.id == numberId);
     if (index != -1) {
-      _rentedNumbers[index] = _rentedNumbers[index].copyWith(autoRenew: autoRenew);
+      _rentedNumbers[index] = _rentedNumbers[index].copyWith(
+        autoRenew: autoRenew,
+      );
       _numbersController.add(List.unmodifiable(_rentedNumbers));
     }
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('phone_numbers')
+            .doc(numberId)
+            .update({'autoRenew': autoRenew});
+      } catch (e) {
+        debugPrint('toggleAutoRenew firestore sync: $e');
+      }
+    }
+  }
+
+  Future<void> updateNumberRouting({
+    required String numberId,
+    required String sipUsername,
+    required String forwardingNumber,
+  }) async {
+    final index = _rentedNumbers.indexWhere((n) => n.id == numberId);
+    if (index != -1) {
+      _rentedNumbers[index] = _rentedNumbers[index].copyWith(
+        sipUsername: sipUsername,
+        forwardingNumber: forwardingNumber,
+      );
+      _numbersController.add(List.unmodifiable(_rentedNumbers));
+    }
+    if (Firebase.apps.isNotEmpty) {
+      await FirebaseFirestore.instance
+          .collection('phone_numbers')
+          .doc(numberId)
+          .update({
+        'sipUsername': sipUsername,
+        'forwardingNumber': forwardingNumber,
+      });
+    }
+  }
+
+  Future<void> syncUserSipUsername(String userId, String sipUsername) async {
+    final cleanSip = sipUsername.trim();
+    if (userId.isEmpty || cleanSip.isEmpty || Firebase.apps.isEmpty) return;
+    try {
+      final db = FirebaseFirestore.instance;
+      await db.collection('users').doc(userId).set({
+        'telnyxSipUsername': cleanSip,
+      }, SetOptions(merge: true));
+
+      final numsSnap = await db
+          .collection('phone_numbers')
+          .where('userId', isEqualTo: userId)
+          .get();
+      for (final doc in numsSnap.docs) {
+        final data = doc.data();
+        final status = (data['status']?.toString() ?? 'active').toLowerCase();
+        if (status == 'cancelled' || status == 'expired') continue;
+        final curSip = (data['sipUsername']?.toString() ?? '').trim();
+        final curFwd = (data['forwardingNumber']?.toString() ?? '').trim();
+        // Keep forwarding-only numbers untouched if user explicitly cleared sipUsername and set a forwarding number
+        if (curSip.isEmpty && curFwd.isNotEmpty) continue;
+        if (curSip != cleanSip) {
+          await doc.reference.update({'sipUsername': cleanSip});
+        }
+      }
+    } catch (e) {
+      debugPrint('syncUserSipUsername notice: $e');
+    }
+  }
+
+  Future<void> markNumberReleased({
+    required String numberId,
+    required bool carrierReleased,
+    String reason = 'user_cancelled',
+  }) async {
+    _rentedNumbers.removeWhere((n) => n.id == numberId);
+    _numbersController.add(List.unmodifiable(_rentedNumbers));
+    if (Firebase.apps.isNotEmpty) {
+      await FirebaseFirestore.instance
+          .collection('phone_numbers')
+          .doc(numberId)
+          .update({
+        'status': 'cancelled',
+        'autoRenew': false,
+        'carrierReleased': carrierReleased,
+        'releasedAt': DateTime.now().toIso8601String(),
+        'releaseReason': reason,
+      });
+    }
+  }
+
+  int getLocalPackVoiceMinutes(String userId) => _packVoiceByUser[userId] ?? 0;
+  int getLocalPackSmsCount(String userId) => _packSmsByUser[userId] ?? 0;
+
+  Future<bool> consumeLineVoiceMinute(String numberId) async {
+    if (numberId.isEmpty) return false;
+    final idx = _rentedNumbers.indexWhere((n) => n.id == numberId);
+    if (Firebase.apps.isEmpty) {
+      if (idx == -1) return false;
+      final cur = _rentedNumbers[idx];
+      if (cur.remainingVoiceMinutes < 1) return false;
+      _rentedNumbers[idx] = cur.copyWith(voiceMinutesUsed: cur.voiceMinutesUsed + 1);
+      _numbersController.add(List.unmodifiable(_rentedNumbers));
+      return true;
+    }
+
+    try {
+      final db = FirebaseFirestore.instance;
+      final ok = await db.runTransaction<bool>((tx) async {
+        final ref = db.collection('phone_numbers').doc(numberId);
+        final snap = await tx.get(ref);
+        if (!snap.exists || snap.data() == null) return false;
+        final data = snap.data()!;
+        final inc = (data['includedVoiceMinutes'] as num?)?.toInt() ?? 0;
+        final used = (data['voiceMinutesUsed'] as num?)?.toInt() ?? 0;
+        if (inc - used < 1) return false;
+        tx.update(ref, {'voiceMinutesUsed': used + 1});
+        return true;
+      });
+      if (ok && idx != -1) {
+        final cur = _rentedNumbers[idx];
+        _rentedNumbers[idx] = cur.copyWith(voiceMinutesUsed: cur.voiceMinutesUsed + 1);
+        _numbersController.add(List.unmodifiable(_rentedNumbers));
+      }
+      return ok;
+    } catch (e) {
+      debugPrint('consumeLineVoiceMinute notice: $e');
+      return false;
+    }
+  }
+
+  Future<bool> consumeLineSmsCount(String numberId) async {
+    if (numberId.isEmpty) return false;
+    final idx = _rentedNumbers.indexWhere((n) => n.id == numberId);
+    if (Firebase.apps.isEmpty) {
+      if (idx == -1) return false;
+      final cur = _rentedNumbers[idx];
+      if (cur.remainingSmsCount < 1) return false;
+      _rentedNumbers[idx] = cur.copyWith(smsUsedCount: cur.smsUsedCount + 1);
+      _numbersController.add(List.unmodifiable(_rentedNumbers));
+      return true;
+    }
+
+    try {
+      final db = FirebaseFirestore.instance;
+      final ok = await db.runTransaction<bool>((tx) async {
+        final ref = db.collection('phone_numbers').doc(numberId);
+        final snap = await tx.get(ref);
+        if (!snap.exists || snap.data() == null) return false;
+        final data = snap.data()!;
+        final inc = (data['includedSmsCount'] as num?)?.toInt() ?? 0;
+        final used = (data['smsUsedCount'] as num?)?.toInt() ?? 0;
+        if (inc - used < 1) return false;
+        tx.update(ref, {'smsUsedCount': used + 1});
+        return true;
+      });
+      if (ok && idx != -1) {
+        final cur = _rentedNumbers[idx];
+        _rentedNumbers[idx] = cur.copyWith(smsUsedCount: cur.smsUsedCount + 1);
+        _numbersController.add(List.unmodifiable(_rentedNumbers));
+      }
+      return ok;
+    } catch (e) {
+      debugPrint('consumeLineSmsCount notice: $e');
+      return false;
+    }
+  }
+
+  Future<bool> consumePackVoiceMinute(String userId) async {
+    if (userId.isEmpty) return false;
+    if (Firebase.apps.isEmpty) {
+      final rem = _packVoiceByUser[userId] ?? 0;
+      if (rem < 1) return false;
+      _packVoiceByUser[userId] = rem - 1;
+      return true;
+    }
+
+    try {
+      final db = FirebaseFirestore.instance;
+      return await db.runTransaction<bool>((tx) async {
+        final ref = db.collection('users').doc(userId);
+        final snap = await tx.get(ref);
+        if (!snap.exists || snap.data() == null) return false;
+        final rem = (snap.data()!['talkVoiceMinutes'] as num?)?.toInt() ?? 0;
+        if (rem < 1) return false;
+        tx.update(ref, {'talkVoiceMinutes': rem - 1});
+        return true;
+      });
+    } catch (e) {
+      debugPrint('consumePackVoiceMinute notice: $e');
+      return false;
+    }
+  }
+
+  Future<bool> consumePackSmsCount(String userId) async {
+    if (userId.isEmpty) return false;
+    if (Firebase.apps.isEmpty) {
+      final rem = _packSmsByUser[userId] ?? 0;
+      if (rem < 1) return false;
+      _packSmsByUser[userId] = rem - 1;
+      return true;
+    }
+
+    try {
+      final db = FirebaseFirestore.instance;
+      return await db.runTransaction<bool>((tx) async {
+        final ref = db.collection('users').doc(userId);
+        final snap = await tx.get(ref);
+        if (!snap.exists || snap.data() == null) return false;
+        final rem = (snap.data()!['talkSmsCount'] as num?)?.toInt() ?? 0;
+        if (rem < 1) return false;
+        tx.update(ref, {'talkSmsCount': rem - 1});
+        return true;
+      });
+    } catch (e) {
+      debugPrint('consumePackSmsCount notice: $e');
+      return false;
+    }
+  }
+
+  Future<void> grantTalkTextPack({
+    required String userId,
+    required String packName,
+    required int voiceMinutes,
+    required int smsCount,
+    required double amountUsd,
+    required String paymentMethod,
+    String? referenceId,
+    double? amountInGhs,
+  }) async {
+    if (userId.isEmpty) return;
+    _packVoiceByUser[userId] = (_packVoiceByUser[userId] ?? 0) + voiceMinutes;
+    _packSmsByUser[userId] = (_packSmsByUser[userId] ?? 0) + smsCount;
+
+    if (Firebase.apps.isNotEmpty) {
+      final db = FirebaseFirestore.instance;
+      await db.collection('users').doc(userId).set({
+        'talkVoiceMinutes': FieldValue.increment(voiceMinutes),
+        'talkSmsCount': FieldValue.increment(smsCount),
+        'updatedAt': DateTime.now().toIso8601String(),
+      }, SetOptions(merge: true));
+    }
+
+    final safeTxId = referenceId != null && referenceId.isNotEmpty
+        ? 'tx_pstk_${referenceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}'
+        : 'tx-pack-${DateTime.now().millisecondsSinceEpoch}';
+    final desc = paymentMethod == 'paystack'
+        ? '$packName (+$voiceMinutes mins, +$smsCount SMS • Paystack GH₵ ${(amountInGhs ?? 0).toStringAsFixed(2)})'
+        : '$packName (+$voiceMinutes mins, +$smsCount SMS)';
+    await addTransaction(
+      TransactionModel(
+        id: safeTxId,
+        userId: userId,
+        type: TransactionType.numberRenewal,
+        amount: amountUsd,
+        description: desc,
+        status: 'completed',
+        referenceId: referenceId,
+        createdAt: DateTime.now(),
+      ),
+    );
+    await addNotification(
+      NotificationModel(
+        id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
+        userId: userId,
+        title: '$packName Activated',
+        body: '+$voiceMinutes voice mins & +$smsCount SMS added to your account.',
+        type: 'number',
+        createdAt: DateTime.now(),
+        actionRoute: '/dialpad',
+      ),
+    );
   }
 
   // SMS Verification Activations Operations (Auto-credits markup to admin wallet)
@@ -1109,7 +1862,9 @@ class FirestoreService {
             .where('userId', isEqualTo: userId)
             .snapshots()
             .map((snap) {
-              final list = snap.docs.map((d) => SmsActivationOrder.fromMap(d.data(), d.id)).toList();
+              final list = snap.docs
+                  .map((d) => SmsActivationOrder.fromMap(d.data(), d.id))
+                  .toList();
               list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
               return list;
             });
@@ -1118,8 +1873,12 @@ class FirestoreService {
         debugPrint('watchSmsActivations firestore stream: $e');
       }
     }
-    yield List.unmodifiable(_smsActivations.where((a) => a.userId == userId).toList());
-    yield* _smsActivationsController.stream.map((list) => list.where((a) => a.userId == userId).toList());
+    yield List.unmodifiable(
+      _smsActivations.where((a) => a.userId == userId).toList(),
+    );
+    yield* _smsActivationsController.stream.map(
+      (list) => list.where((a) => a.userId == userId).toList(),
+    );
   }
 
   Future<void> addSmsActivation(SmsActivationOrder order) async {
@@ -1168,6 +1927,9 @@ class FirestoreService {
     final list = _messagesByConv.putIfAbsent(msg.conversationId, () => []);
     list.add(msg);
 
+    final userNum = msg.isOutbound ? msg.senderNumber : msg.recipientNumber;
+    final contactNum = msg.isOutbound ? msg.recipientNumber : msg.senderNumber;
+
     // Update conversation last message
     final cIdx = _conversations.indexWhere((c) => c.id == msg.conversationId);
     if (cIdx != -1) {
@@ -1181,22 +1943,81 @@ class FirestoreService {
         Conversation(
           id: msg.conversationId,
           userId: msg.userId,
-          userNumber: msg.isOutbound ? msg.senderNumber : msg.recipientNumber,
-          contactNumber: msg.isOutbound ? msg.recipientNumber : msg.senderNumber,
-          contactName: msg.isOutbound ? msg.recipientNumber : msg.senderNumber,
+          userNumber: userNum,
+          contactNumber: contactNum,
+          contactName: contactNum,
           lastMessageText: msg.text,
           lastMessageTimestamp: msg.timestamp,
         ),
       );
     }
 
+    _messagesController.add(_messagesByConv);
     _conversationsController.add(List.unmodifiable(_conversations));
+
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        final db = FirebaseFirestore.instance;
+        final batch = db.batch();
+        batch.set(
+          db.collection('conversations').doc(msg.conversationId),
+          {
+            'userId': msg.userId,
+            'userNumber': userNum,
+            'contactNumber': contactNum,
+            'contactName': contactNum,
+            'lastMessageText': msg.text,
+            'lastMessageTimestamp': FieldValue.serverTimestamp(),
+            'unreadCount': msg.isOutbound ? 0 : FieldValue.increment(1),
+            'isMuted': false,
+          },
+          SetOptions(merge: true),
+        );
+        batch.set(
+          db.collection('messages').doc(msg.id),
+          {
+            ...msg.toMap(),
+            'timestamp': FieldValue.serverTimestamp(),
+          },
+        );
+        await batch.commit();
+      } catch (e) {
+        debugPrint('addMessage firestore sync: $e');
+      }
+    }
+  }
+
+  Future<void> markConversationRead(String conversationId) async {
+    final cIdx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (cIdx != -1 && _conversations[cIdx].unreadCount > 0) {
+      _conversations[cIdx] = _conversations[cIdx].copyWith(unreadCount: 0);
+      _conversationsController.add(List.unmodifiable(_conversations));
+    }
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('conversations')
+            .doc(conversationId)
+            .update({'unreadCount': 0});
+      } catch (_) {}
+    }
   }
 
   // Call Operations
   Future<void> addCallRecord(CallRecord record) async {
+    _callRecords.removeWhere((c) => c.id == record.id);
     _callRecords.insert(0, record);
     _callsController.add(List.unmodifiable(_callRecords));
+    if (Firebase.apps.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('calls')
+            .doc(record.id)
+            .set(record.toMap(), SetOptions(merge: true));
+      } catch (e) {
+        debugPrint('addCallRecord firestore sync: $e');
+      }
+    }
   }
 
   // Admin Controls
@@ -1209,7 +2030,9 @@ class FirestoreService {
   }
 
   Future<void> updateProviderConfig(ProviderConfigModel config) async {
-    final index = _providerConfigs.indexWhere((p) => p.id == config.id || p.providerName == config.providerName);
+    final index = _providerConfigs.indexWhere(
+      (p) => p.id == config.id || p.providerName == config.providerName,
+    );
     if (index != -1) {
       _providerConfigs[index] = config;
     } else {
@@ -1224,7 +2047,9 @@ class FirestoreService {
       await prefs.setString('provider_config_${config.id}', encoded);
       await prefs.setString('provider_config_${config.providerName}', encoded);
     } catch (e) {
-      debugPrint('[FirestoreService] updateProviderConfig SharedPreferences error: $e');
+      debugPrint(
+        '[FirestoreService] updateProviderConfig SharedPreferences error: $e',
+      );
     }
 
     // 2. Immediately arm PaystackService if paystack config updated
@@ -1239,14 +2064,22 @@ class FirestoreService {
             .collection('provider_configs')
             .doc(config.id)
             .set(config.toMap(), SetOptions(merge: true));
-        debugPrint('[FirestoreService] Successfully synced provider config ${config.id} to Cloud Firestore.');
+        debugPrint(
+          '[FirestoreService] Successfully synced provider config ${config.id} to Cloud Firestore.',
+        );
       } catch (e) {
-        debugPrint('[FirestoreService] updateProviderConfig Cloud Firestore error: $e');
+        debugPrint(
+          '[FirestoreService] updateProviderConfig Cloud Firestore error: $e',
+        );
       }
     }
   }
 
-  Future<void> updateVerificationStatus(String requestId, VerificationStatus status, String notes) async {
+  Future<void> updateVerificationStatus(
+    String requestId,
+    VerificationStatus status,
+    String notes,
+  ) async {
     final index = _verificationRequests.indexWhere((v) => v.id == requestId);
     if (index != -1) {
       _verificationRequests[index] = _verificationRequests[index].copyWith(
@@ -1295,8 +2128,12 @@ class FirestoreService {
 
     final esimCount = _esimOrders.length;
     final numCount = _rentedNumbers.length;
-    final activeEsims = _esimOrders.where((e) => e.status == ESimStatus.active).length;
-    final activeNums = _rentedNumbers.where((n) => n.status == NumberStatus.active).length;
+    final activeEsims = _esimOrders
+        .where((e) => e.status == ESimStatus.active)
+        .length;
+    final activeNums = _rentedNumbers
+        .where((n) => n.status == NumberStatus.active)
+        .length;
     final provCosts = (esimCount * 7.50) + (numCount * 2.20);
     final margin = totalRev > provCosts ? (totalRev - provCosts) : 0.0;
 
@@ -1360,7 +2197,9 @@ class FirestoreService {
     double smsRevenue = 0.0;
     for (final act in _smsActivations) {
       final retail = act.priceUsd;
-      final wholesale = act.supplierCost > 0 ? act.supplierCost : (retail * 0.60);
+      final wholesale = act.supplierCost > 0
+          ? act.supplierCost
+          : (retail * 0.60);
       final profit = (retail - wholesale).clamp(0.0, double.infinity);
       smsProfit += profit;
       smsWholesaleTotal += wholesale;
@@ -1372,7 +2211,7 @@ class FirestoreService {
     double numberRevenue = 0.0;
     for (final num in _rentedNumbers) {
       final retail = num.purchasePrice;
-      const wholesale = 1.15; // Twilio wholesale cost
+      const wholesale = 1.15; // Telnyx wholesale cost
       final profit = (retail - wholesale).clamp(0.0, double.infinity);
       numberProfit += profit;
       numberWholesaleTotal += wholesale;
@@ -1394,10 +2233,16 @@ class FirestoreService {
       }
     }
 
-    final totalGrossRev = esimRevenue + smsRevenue + numberRevenue + platformFees;
-    final totalWholesale = esimWholesaleTotal + smsWholesaleTotal + numberWholesaleTotal;
-    final totalEarnedProfit = esimProfit + smsProfit + numberProfit + platformFees;
-    final netWithdrawable = (totalEarnedProfit - _adminWithdrawnProfit).clamp(0.0, double.infinity);
+    final totalGrossRev =
+        esimRevenue + smsRevenue + numberRevenue + platformFees;
+    final totalWholesale =
+        esimWholesaleTotal + smsWholesaleTotal + numberWholesaleTotal;
+    final totalEarnedProfit =
+        esimProfit + smsProfit + numberProfit + platformFees;
+    final netWithdrawable = (totalEarnedProfit - _adminWithdrawnProfit).clamp(
+      0.0,
+      double.infinity,
+    );
 
     return AdminProfitModel(
       netWithdrawableProfit: double.parse(netWithdrawable.toStringAsFixed(2)),
@@ -1408,7 +2253,9 @@ class FirestoreService {
       customerEscrowBalance: double.parse(customerEscrow.toStringAsFixed(2)),
       totalGrossRevenue: double.parse(totalGrossRev.toStringAsFixed(2)),
       totalSupplierCosts: double.parse(totalWholesale.toStringAsFixed(2)),
-      totalWithdrawnProfit: double.parse(_adminWithdrawnProfit.toStringAsFixed(2)),
+      totalWithdrawnProfit: double.parse(
+        _adminWithdrawnProfit.toStringAsFixed(2),
+      ),
     );
   }
 
@@ -1417,20 +2264,26 @@ class FirestoreService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble('admin_net_profit', summary.netWithdrawableProfit);
-      await prefs.setDouble('admin_withdrawn_profit', summary.totalWithdrawnProfit);
+      await prefs.setDouble(
+        'admin_withdrawn_profit',
+        summary.totalWithdrawnProfit,
+      );
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('admin_stats').doc('profit').set({
-          'netWithdrawableProfit': summary.netWithdrawableProfit,
-          'totalGrossRevenue': summary.totalGrossRevenue,
-          'totalSupplierCosts': summary.totalSupplierCosts,
-          'totalEsimProfit': summary.totalEsimProfit,
-          'totalSmsProfit': summary.totalSmsProfit,
-          'totalNumberProfit': summary.totalNumberProfit,
-          'totalPlatformFees': summary.totalPlatformFees,
-          'customerEscrowBalance': summary.customerEscrowBalance,
-          'totalWithdrawnProfit': summary.totalWithdrawnProfit,
-          'lastUpdated': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await FirebaseFirestore.instance
+            .collection('admin_stats')
+            .doc('profit')
+            .set({
+              'netWithdrawableProfit': summary.netWithdrawableProfit,
+              'totalGrossRevenue': summary.totalGrossRevenue,
+              'totalSupplierCosts': summary.totalSupplierCosts,
+              'totalEsimProfit': summary.totalEsimProfit,
+              'totalSmsProfit': summary.totalSmsProfit,
+              'totalNumberProfit': summary.totalNumberProfit,
+              'totalPlatformFees': summary.totalPlatformFees,
+              'customerEscrowBalance': summary.customerEscrowBalance,
+              'totalWithdrawnProfit': summary.totalWithdrawnProfit,
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
       }
     } catch (e) {
       debugPrint('[FirestoreService] _syncAdminProfitToCloud error: $e');
@@ -1447,10 +2300,12 @@ class FirestoreService {
             .snapshots()
             .map((snap) {
               if (snap.exists && snap.data() != null) {
-                final list = (snap.data()!['authorizedEmails'] as List<dynamic>?)
-                    ?.map((e) => e.toString().trim().toLowerCase())
-                    .where((e) => e.isNotEmpty)
-                    .toList() ?? [];
+                final list =
+                    (snap.data()!['authorizedEmails'] as List<dynamic>?)
+                        ?.map((e) => e.toString().trim().toLowerCase())
+                        .where((e) => e.isNotEmpty)
+                        .toList() ??
+                    [];
                 _authorizedWithdrawalAdmins = list;
                 return List.unmodifiable(list);
               }
@@ -1458,25 +2313,39 @@ class FirestoreService {
             });
         return;
       } catch (e) {
-        debugPrint('[FirestoreService] watchAuthorizedWithdrawalAdmins error: $e');
+        debugPrint(
+          '[FirestoreService] watchAuthorizedWithdrawalAdmins error: $e',
+        );
       }
     }
     yield* _authorizedAdminsController.stream;
   }
 
   Future<void> saveAuthorizedWithdrawalAdmins(List<String> emails) async {
-    final cleanList = emails.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet().toList();
+    final cleanList = emails
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
     _authorizedWithdrawalAdmins = cleanList;
-    _authorizedAdminsController.add(List.unmodifiable(_authorizedWithdrawalAdmins));
+    _authorizedAdminsController.add(
+      List.unmodifiable(_authorizedWithdrawalAdmins),
+    );
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList('admin_authorized_withdrawal_emails', cleanList);
+      await prefs.setStringList(
+        'admin_authorized_withdrawal_emails',
+        cleanList,
+      );
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('admin_settings').doc('withdrawal_permissions').set({
-          'authorizedEmails': cleanList,
-          'lastUpdated': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('withdrawal_permissions')
+            .set({
+              'authorizedEmails': cleanList,
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
       }
     } catch (e) {
       debugPrint('[FirestoreService] saveAuthorizedWithdrawalAdmins error: $e');
@@ -1493,6 +2362,36 @@ class FirestoreService {
     return _authorizedWithdrawalAdmins.contains(normalized);
   }
 
+  double get usdToGhsRate => _usdToGhsRate;
+
+  Stream<double> watchUsdToGhsRate() async* {
+    yield _usdToGhsRate;
+    yield* _fxRateController.stream;
+  }
+
+  Future<void> saveUsdToGhsRate(double rate) async {
+    if (rate <= 0) return;
+    final cleanRate = double.parse(rate.toStringAsFixed(2));
+    _usdToGhsRate = cleanRate;
+    PaystackService.setLiveUsdToGhsRate(cleanRate);
+    _fxRateController.add(cleanRate);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble('admin_usd_to_ghs_rate', cleanRate);
+      if (Firebase.apps.isNotEmpty) {
+        await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('fx_rates')
+            .set({
+              'usdToGhsRate': cleanRate,
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
+      }
+    } catch (e) {
+      debugPrint('[FirestoreService] saveUsdToGhsRate error: $e');
+    }
+  }
+
   double get withdrawalFeePercentage => _withdrawalFeePercentage;
 
   Stream<double> watchWithdrawalFeePercentage() async* {
@@ -1507,11 +2406,14 @@ class FirestoreService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble('admin_withdrawal_fee_pct', fee);
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('admin_settings').doc('withdrawal_permissions').set({
-          'withdrawalFeePercentage': fee,
-          'feePercentage': fee,
-          'lastUpdated': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('withdrawal_permissions')
+            .set({
+              'withdrawalFeePercentage': fee,
+              'feePercentage': fee,
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
       }
     } catch (e) {
       debugPrint('[FirestoreService] saveWithdrawalFeePercentage error: $e');
@@ -1525,27 +2427,50 @@ class FirestoreService {
     yield* _socialLinksController.stream;
   }
 
-  Future<void> saveSocialLinks({String? instagram, String? facebook, String? x}) async {
+  Future<void> saveSocialLinks({
+    String? instagram,
+    String? facebook,
+    String? x,
+    String? tiktok,
+    String? telegram,
+  }) async {
     final updated = Map<String, String>.from(_socialLinks);
-    if (instagram != null && instagram.isNotEmpty) updated['instagram'] = instagram.trim();
-    if (facebook != null && facebook.isNotEmpty) updated['facebook'] = facebook.trim();
+    if (instagram != null && instagram.isNotEmpty) {
+      updated['instagram'] = instagram.trim();
+    }
+    if (facebook != null && facebook.isNotEmpty) {
+      updated['facebook'] = facebook.trim();
+    }
     if (x != null && x.isNotEmpty) updated['x'] = x.trim();
+    if (tiktok != null && tiktok.isNotEmpty) updated['tiktok'] = tiktok.trim();
+    if (telegram != null && telegram.isNotEmpty) {
+      updated['telegram'] = telegram.trim();
+    }
     _socialLinks = updated;
     _socialLinksController.add(Map.unmodifiable(_socialLinks));
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (instagram != null) await prefs.setString('admin_social_ig', instagram);
+      if (instagram != null) {
+        await prefs.setString('admin_social_ig', instagram);
+      }
       if (facebook != null) await prefs.setString('admin_social_fb', facebook);
       if (x != null) await prefs.setString('admin_social_x', x);
+      if (tiktok != null) await prefs.setString('admin_social_tt', tiktok);
+      if (telegram != null) await prefs.setString('admin_social_tg', telegram);
 
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('admin_settings').doc('app_downloads').set({
-          if (instagram != null) 'instagramUrl': instagram.trim(),
-          if (facebook != null) 'facebookUrl': facebook.trim(),
-          if (x != null) 'xUrl': x.trim(),
-          'lastUpdated': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('app_downloads')
+            .set({
+              if (instagram != null) 'instagramUrl': instagram.trim(),
+              if (facebook != null) 'facebookUrl': facebook.trim(),
+              if (x != null) 'xUrl': x.trim(),
+              if (tiktok != null) 'tiktokUrl': tiktok.trim(),
+              if (telegram != null) 'telegramUrl': telegram.trim(),
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
       }
     } catch (e) {
       debugPrint('[FirestoreService] saveSocialLinks error: $e');
@@ -1568,11 +2493,14 @@ class FirestoreService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('admin_support_email', clean);
       if (Firebase.apps.isNotEmpty) {
-        await FirebaseFirestore.instance.collection('admin_settings').doc('support_email').set({
-          'supportEmail': clean,
-          'email': clean,
-          'lastUpdated': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        await FirebaseFirestore.instance
+            .collection('admin_settings')
+            .doc('support_email')
+            .set({
+              'supportEmail': clean,
+              'email': clean,
+              'lastUpdated': FieldValue.serverTimestamp(),
+            }, SetOptions(merge: true));
       }
     } catch (e) {
       debugPrint('[FirestoreService] saveSupportEmail error: $e');
@@ -1612,7 +2540,10 @@ class FirestoreService {
     );
 
     if (!transferResult.success) {
-      throw Exception(transferResult.errorMessage ?? 'Payout transfer could not be completed.');
+      throw Exception(
+        transferResult.errorMessage ??
+            'Payout transfer could not be completed.',
+      );
     }
 
     _adminWithdrawnProfit += amountUsd;
@@ -1642,7 +2573,9 @@ class FirestoreService {
 
   // Live Support Chat Methods
   Stream<List<SupportMessage>> watchSupportMessages(String userId) async* {
-    final initialList = _supportMessages.where((m) => m.userId == userId).toList();
+    final initialList = _supportMessages
+        .where((m) => m.userId == userId)
+        .toList();
     yield List.unmodifiable(initialList);
 
     if (Firebase.apps.isNotEmpty) {
@@ -1653,15 +2586,20 @@ class FirestoreService {
             .collection('messages')
             .orderBy('timestamp', descending: false)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => SupportMessage.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => SupportMessage.fromMap(d.data(), d.id))
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('Firestore watchSupportMessages: $e');
       }
     }
 
-    yield* _supportMessagesController.stream
-        .map((list) => list.where((m) => m.userId == userId).toList());
+    yield* _supportMessagesController.stream.map(
+      (list) => list.where((m) => m.userId == userId).toList(),
+    );
   }
 
   Stream<List<SupportChatSession>> watchAllSupportChats() async* {
@@ -1673,7 +2611,11 @@ class FirestoreService {
             .collection('support_chats')
             .orderBy('lastMessageAt', descending: true)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => SupportChatSession.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => SupportChatSession.fromMap(d.data(), d.id))
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('Firestore watchAllSupportChats: $e');
@@ -1693,7 +2635,9 @@ class FirestoreService {
       _supportSessions[sIndex] = _supportSessions[sIndex].copyWith(
         lastMessage: msg.text,
         lastMessageAt: msg.timestamp,
-        unreadCount: msg.isFromUser ? _supportSessions[sIndex].unreadCount + 1 : 0,
+        unreadCount: msg.isFromUser
+            ? _supportSessions[sIndex].unreadCount + 1
+            : 0,
       );
     } else {
       _supportSessions.insert(
@@ -1714,7 +2658,9 @@ class FirestoreService {
     // Sync to Cloud Firestore when available
     if (Firebase.apps.isNotEmpty) {
       try {
-        final chatRef = FirebaseFirestore.instance.collection('support_chats').doc(msg.userId);
+        final chatRef = FirebaseFirestore.instance
+            .collection('support_chats')
+            .doc(msg.userId);
         await chatRef.collection('messages').doc(msg.id).set(msg.toMap());
         await chatRef.set({
           'userId': msg.userId,
@@ -1734,7 +2680,9 @@ class FirestoreService {
           id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
           userId: msg.userId,
           title: 'Simsdey Support Replied',
-          body: msg.text.length > 90 ? '${msg.text.substring(0, 90)}...' : msg.text,
+          body: msg.text.length > 90
+              ? '${msg.text.substring(0, 90)}...'
+              : msg.text,
           type: 'support',
           createdAt: DateTime.now(),
           actionRoute: '/support',
@@ -1758,16 +2706,23 @@ class FirestoreService {
             .collection('notifications')
             .orderBy('createdAt', descending: true)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => NotificationModel.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map((d) => NotificationModel.fromMap(d.data(), d.id))
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('[FirestoreService] watchNotifications error: $e');
       }
     }
 
-    yield List.unmodifiable(_notifications.where((n) => n.userId == userId).toList());
-    yield* _notificationsController.stream
-        .map((list) => list.where((n) => n.userId == userId).toList());
+    yield List.unmodifiable(
+      _notifications.where((n) => n.userId == userId).toList(),
+    );
+    yield* _notificationsController.stream.map(
+      (list) => list.where((n) => n.userId == userId).toList(),
+    );
   }
 
   Future<void> addNotification(NotificationModel notification) async {
@@ -1788,8 +2743,13 @@ class FirestoreService {
     }
   }
 
-  Future<void> markNotificationAsRead(String userId, String notificationId) async {
-    final idx = _notifications.indexWhere((n) => n.id == notificationId && n.userId == userId);
+  Future<void> markNotificationAsRead(
+    String userId,
+    String notificationId,
+  ) async {
+    final idx = _notifications.indexWhere(
+      (n) => n.id == notificationId && n.userId == userId,
+    );
     if (idx != -1) {
       _notifications[idx] = _notifications[idx].copyWith(isRead: true);
       _notificationsController.add(List.unmodifiable(_notifications));
@@ -1838,7 +2798,9 @@ class FirestoreService {
   }
 
   Future<void> deleteNotification(String userId, String notificationId) async {
-    _notifications.removeWhere((n) => n.id == notificationId && n.userId == userId);
+    _notifications.removeWhere(
+      (n) => n.id == notificationId && n.userId == userId,
+    );
     _notificationsController.add(List.unmodifiable(_notifications));
 
     if (Firebase.apps.isNotEmpty && userId.isNotEmpty) {
@@ -1856,14 +2818,21 @@ class FirestoreService {
   }
 
   // Broadcast & Push Notifications
-  Stream<List<BroadcastNotificationModel>> watchBroadcastNotifications() async* {
+  Stream<List<BroadcastNotificationModel>>
+  watchBroadcastNotifications() async* {
     if (Firebase.apps.isNotEmpty) {
       try {
         yield* FirebaseFirestore.instance
             .collection('broadcast_notifications')
             .orderBy('sentAt', descending: true)
             .snapshots()
-            .map((snap) => snap.docs.map((d) => BroadcastNotificationModel.fromMap(d.data(), d.id)).toList());
+            .map(
+              (snap) => snap.docs
+                  .map(
+                    (d) => BroadcastNotificationModel.fromMap(d.data(), d.id),
+                  )
+                  .toList(),
+            );
         return;
       } catch (e) {
         debugPrint('[FirestoreService] watchBroadcastNotifications error: $e');
@@ -1887,8 +2856,12 @@ class FirestoreService {
     List<UserModel> allUsers = [];
     if (Firebase.apps.isNotEmpty) {
       try {
-        final querySnap = await FirebaseFirestore.instance.collection('users').get();
-        allUsers = querySnap.docs.map((d) => UserModel.fromMap(d.data(), d.id)).toList();
+        final querySnap = await FirebaseFirestore.instance
+            .collection('users')
+            .get();
+        allUsers = querySnap.docs
+            .map((d) => UserModel.fromMap(d.data(), d.id))
+            .toList();
       } catch (e) {
         debugPrint('[Broadcast] Failed fetching users from Firestore: $e');
       }
@@ -1917,8 +2890,13 @@ class FirestoreService {
 
     // 3. Batch write notifications to users in Firestore (chunks of 400)
     for (int i = 0; i < recipients.length; i += 400) {
-      final chunk = recipients.sublist(i, (i + 400 > recipients.length) ? recipients.length : i + 400);
-      final batch = Firebase.apps.isNotEmpty ? FirebaseFirestore.instance.batch() : null;
+      final chunk = recipients.sublist(
+        i,
+        (i + 400 > recipients.length) ? recipients.length : i + 400,
+      );
+      final batch = Firebase.apps.isNotEmpty
+          ? FirebaseFirestore.instance.batch()
+          : null;
 
       for (final user in chunk) {
         final notifId = 'notif-bc-${now.millisecondsSinceEpoch}-${user.id}';
@@ -1990,18 +2968,25 @@ class FirestoreService {
 
     // 5. Trigger Cloudflare Edge FCM Push Dispatcher
     try {
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-      final uri = Uri.parse('https://simsdey-telecom.jmorris547.workers.dev/notifications/broadcast');
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 8);
+      final uri = Uri.parse(
+        'https://simsdey-telecom.jmorris547.workers.dev/notifications/broadcast',
+      );
       final req = await client.postUrl(uri);
       req.headers.set('Content-Type', 'application/json');
-      req.add(utf8.encode(jsonEncode({
-        'title': title,
-        'body': body,
-        'targetRole': targetRole,
-        'type': type,
-        'actionRoute': actionRoute,
-        'userIds': recipients.map((u) => u.id).toList(),
-      })));
+      req.add(
+        utf8.encode(
+          jsonEncode({
+            'title': title,
+            'body': body,
+            'targetRole': targetRole,
+            'type': type,
+            'actionRoute': actionRoute,
+            'userIds': recipients.map((u) => u.id).toList(),
+          }),
+        ),
+      );
       final res = await req.close().timeout(const Duration(seconds: 8));
       client.close();
       debugPrint('[Broadcast] Cloud push status: ${res.statusCode}');
@@ -2018,6 +3003,7 @@ class FirestoreService {
     _esimsController.close();
     _numbersController.close();
     _conversationsController.close();
+    _messagesController.close();
     _callsController.close();
     _smsActivationsController.close();
     _pricingRulesController.close();

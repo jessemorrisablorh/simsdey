@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/services/app_providers.dart';
+import '../../../core/services/analytics_service.dart';
 import '../splash/screens/splash_screen.dart';
 import '../auth/screens/welcome_screen.dart';
 import '../auth/screens/login_screen.dart';
@@ -69,6 +70,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
     initialLocation: '/splash',
     refreshListenable: refreshStream,
+    observers: [AnalyticsService.instance.observer],
     redirect: (context, state) {
       final currentUser = authService.currentUser;
       final isLoggedIn = currentUser != null;

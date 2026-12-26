@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/app_providers.dart';
+import '../../../core/services/ga4_report_service.dart';
 import '../../../core/services/provider_balance_service.dart';
 import '../../../core/constants/telecom_constants.dart';
 import '../../wallet/models/withdrawal_method_model.dart';
@@ -42,6 +43,10 @@ final providerBalancesStreamProvider = FutureProvider<List<ProviderAccountBalanc
   return ProviderBalanceService.checkAllBalances(configs);
 });
 
+final adminGa4ReportProvider = FutureProvider<Ga4ReportData>((ref) async {
+  return Ga4ReportService.fetchReport();
+});
+
 final phoneWithdrawalCountriesProvider = StreamProvider<List<String>>((ref) {
   return ref.watch(firestoreServiceProvider).watchPhoneWithdrawalCountries();
 });
@@ -62,6 +67,16 @@ class AdminController extends Notifier<AsyncValue<void>> {
     state = const AsyncValue.loading();
     try {
       await ref.read(firestoreServiceProvider).updatePricingRule(rule);
+      state = const AsyncValue.data(null);
+    } catch (e, st) {
+      state = AsyncValue.error(e, st);
+    }
+  }
+
+  Future<void> updateUsdToGhsRate(double rate) async {
+    state = const AsyncValue.loading();
+    try {
+      await ref.read(firestoreServiceProvider).saveUsdToGhsRate(rate);
       state = const AsyncValue.data(null);
     } catch (e, st) {
       state = AsyncValue.error(e, st);

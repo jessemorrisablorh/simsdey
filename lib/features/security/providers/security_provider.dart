@@ -81,8 +81,10 @@ class SecurityNotifier extends Notifier<SecuritySettings> {
     if (pin.length != 4 || int.tryParse(pin) == null) {
       return false;
     }
+    final userId = _currentUserId ?? '';
+    final hashedPin = SecurityStorageService.hashPin(pin, userId);
     state = state.copyWith(
-      pinCode: pin,
+      pinCode: hashedPin,
       lockType: SecurityLockType.pin,
       isLockEnabled: true,
     );
@@ -92,7 +94,15 @@ class SecurityNotifier extends Notifier<SecuritySettings> {
 
   bool verifyPin(String enteredPin) {
     if (state.pinCode == null) return false;
-    return state.pinCode == enteredPin;
+    final userId = _currentUserId ?? '';
+    final ok = SecurityStorageService.verifyPinHash(enteredPin, state.pinCode!, userId);
+    // Seamlessly upgrade legacy plaintext 4-digit PINs to salted SHA-256 hash on verification
+    if (ok && !state.pinCode!.startsWith('sha256:')) {
+      final hashed = SecurityStorageService.hashPin(enteredPin, userId);
+      state = state.copyWith(pinCode: hashed);
+      SecurityStorageService.saveSettings(state, _currentUserId);
+    }
+    return ok;
   }
 }
 

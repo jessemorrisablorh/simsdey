@@ -3,9 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:animate_do/animate_do.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:telnyx_webrtc/model/connection_status.dart';
+import '../../../core/services/telecom_service.dart';
+import '../../../core/services/telnyx_voip_service.dart';
 import '../../../core/theme/app_colors.dart';
-import '../providers/call_provider.dart';
+import '../../auth/providers/auth_provider.dart';
 import '../../numbers/providers/numbers_provider.dart';
+import '../../numbers/widgets/talk_text_pack_sheet.dart';
+import '../../wallet/providers/wallet_provider.dart';
+import '../providers/call_provider.dart';
 
 class DialpadScreen extends ConsumerStatefulWidget {
   final String? initialToNumber;
@@ -26,11 +32,22 @@ class DialpadScreen extends ConsumerStatefulWidget {
 class _DialpadScreenState extends ConsumerState<DialpadScreen> {
   late TextEditingController _numberController;
   String? _selectedFromNumber;
+  bool _isCalling = false;
 
   @override
   void initState() {
     super.initState();
     _numberController = TextEditingController(text: widget.initialToNumber ?? '');
+    _selectedFromNumber = widget.initialFromNumber?.trim().isNotEmpty == true
+        ? widget.initialFromNumber!.trim()
+        : null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(activeCallProvider.notifier).ensureVoipReady(
+              callerNumber: _selectedFromNumber,
+            ).catchError((_) => false);
+      }
+    });
   }
 
   @override
@@ -54,40 +71,186 @@ class _DialpadScreenState extends ConsumerState<DialpadScreen> {
     }
   }
 
-  void _makeCall() async {
-    final toNumber = _numberController.text.trim();
-    if (toNumber.isEmpty) {
+  Future<void> _makeCall() async {
+    if (_isCalling) return;
+    final toNum = _numberController.text.trim();
+    final numbers =
+        ref.read(userNumbersStreamProvider).value?.where((n) => n.isActive && n.supportsVoice).toList() ?? [];
+    if (numbers.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a phone number to call.')),
+        const SnackBar(content: Text('Please rent an active voice-enabled virtual number first.')),
+      );
+      return;
+    }
+    final fromNum = _selectedFromNumber ?? numbers.first.phoneNumber;
+    if (toNum.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a destination number to call.')),
       );
       return;
     }
 
-    final fromNumber = _selectedFromNumber ??
-        ref.read(userNumbersStreamProvider).value?.firstOrNull?.phoneNumber ??
-        '+1 (415) 890-2144';
-
-    await ref.read(activeCallProvider.notifier).startOutgoingCall(
-          fromNumber: fromNumber,
-          toNumber: toNumber,
-          contactName: widget.initialContactName ?? '',
+    setState(() => _isCalling = true);
+    try {
+      await ref.read(activeCallProvider.notifier).startOutgoingCall(
+            fromNumber: fromNum,
+            toNumber: toNum,
+            contactName: widget.initialContactName ?? toNum,
+          );
+      if (mounted) {
+        context.push('/active-call');
+      }
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().replaceAll('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text(msg),
+          ),
         );
-
-    if (mounted) {
-      context.push('/active-call');
+        if (msg.toLowerCase().contains('no voice minutes') ||
+            msg.toLowerCase().contains('talk & text')) {
+          TalkTextPackSheet.show(context, fromNumber: fromNum);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isCalling = false);
     }
+  }
+
+  Future<void> _showCallbackBridgeSheet() async {
+    final toNum = _numberController.text.trim();
+    final numbers =
+        ref.read(userNumbersStreamProvider).value?.where((n) => n.isActive && n.supportsVoice).toList() ?? [];
+    if (numbers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please rent an active voice-enabled virtual number first.')),
+      );
+      return;
+    }
+    final fromNum = _selectedFromNumber ?? numbers.first.phoneNumber;
+    if (toNum.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a destination number to call.')),
+      );
+      return;
+    }
+
+    final quoteRate = OutboundDestinationPricing.quote(toNum);
+
+    final callbackController = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 24,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'SIM Callback Bridge to $toNum',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Caller ID: $fromNum • \$${quoteRate.voiceRateUsd.toStringAsFixed(2)}/min',
+                  style: const TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Enter a US/CA SIM phone number to ring first, then bridge to your destination:',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: callbackController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Your Ring-To Phone',
+                    hintText: '+14155551234',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.phone_forwarded_rounded),
+                  label: const Text('Start Bridge Call'),
+                  onPressed: () async {
+                    final cb = callbackController.text.trim();
+                    if (cb.isEmpty) return;
+                    Navigator.of(sheetCtx).pop();
+                    try {
+                      await ref.read(activeCallProvider.notifier).startOutgoingCall(
+                            fromNumber: fromNum,
+                            toNumber: toNum,
+                            callbackPhone: cb,
+                            contactName: widget.initialContactName ?? toNum,
+                          );
+                      if (mounted) {
+                        context.push('/active-call');
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: AppColors.error,
+                            content: Text(e.toString().replaceAll('Exception: ', '')),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    callbackController.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final numbersAsync = ref.watch(userNumbersStreamProvider);
+    ref.watch(walletStreamProvider);
+    ref.watch(currentUserProvider);
+    final voipStatus = ref.watch(voipStatusStreamProvider).value ?? TelnyxVoipService.instance.status;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
-    final numbers = numbersAsync.value?.where((n) => n.supportsVoice).toList() ?? [];
+    final numbers = numbersAsync.value?.where((n) => n.isActive && n.supportsVoice).toList() ?? [];
     if (_selectedFromNumber == null && numbers.isNotEmpty) {
       _selectedFromNumber = numbers.first.phoneNumber;
+    } else if (_selectedFromNumber != null &&
+        numbers.isNotEmpty &&
+        !numbers.any((n) => n.phoneNumber == _selectedFromNumber)) {
+      _selectedFromNumber = numbers.first.phoneNumber;
     }
+    final talkCap = ref.read(activeCallProvider.notifier).computeTalkCapacity(
+          fromNumber: _selectedFromNumber,
+        );
+    final toQuote = _numberController.text.trim().length >= 7
+        ? OutboundDestinationPricing.quote(_numberController.text.trim())
+        : null;
+    final rateNote = toQuote == null
+        ? 'US/CA/UK \$0.05/min (or Boost)'
+        : (!toQuote.allowed
+            ? 'Restricted prefix'
+            : (toQuote.supportsCredits
+                ? '${toQuote.label} • \$0.05/min (or Boost)'
+                : '${toQuote.label} • \$${toQuote.voiceRateUsd.toStringAsFixed(2)}/min PAYG'));
 
     return Scaffold(
       appBar: AppBar(
@@ -198,21 +361,104 @@ class _DialpadScreenState extends ConsumerState<DialpadScreen> {
                   ),
                 ),
 
-                // Rate Indicator
+                // Voice Status & Talk Capacity Indicator
                 FadeInDown(
                   delay: const Duration(milliseconds: 150),
                   duration: const Duration(milliseconds: 350),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 10,
+                    runSpacing: 6,
                     children: [
-                      Icon(Icons.shield_outlined, size: 13, color: AppColors.secondary),
-                      SizedBox(width: 4),
-                      Flexible(
+                      InkWell(
+                        onTap: () {
+                          final messenger = ScaffoldMessenger.of(context);
+                          ref.read(activeCallProvider.notifier).ensureVoipReady(
+                                callerNumber: _selectedFromNumber,
+                              ).catchError((e) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text(e.toString().replaceAll('Exception: ', ''))),
+                            );
+                            return false;
+                          });
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              voipStatus == ConnectionStatus.clientReady
+                                  ? Icons.wifi_calling_3_rounded
+                                  : Icons.sync_rounded,
+                              size: 13,
+                              color: voipStatus == ConnectionStatus.clientReady
+                                  ? AppColors.success
+                                  : AppColors.warning,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              voipStatus == ConnectionStatus.clientReady
+                                  ? 'Voice Ready'
+                                  : 'Connect Voice',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: voipStatus == ConnectionStatus.clientReady
+                                    ? AppColors.success
+                                    : AppColors.warning,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => TalkTextPackSheet.show(
+                          context,
+                          fromNumber: _selectedFromNumber,
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: talkCap.totalVoiceMinutes > 0
+                                ? AppColors.primary.withAlpha(25)
+                                : AppColors.error.withAlpha(25),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            '${talkCap.totalVoiceMinutes} mins left • + Boost',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: talkCap.totalVoiceMinutes > 0
+                                  ? AppColors.primary
+                                  : AppColors.error,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: (toQuote != null && !toQuote.allowed)
+                              ? AppColors.error.withAlpha(22)
+                              : (isDark ? AppColors.darkCard : AppColors.lightSurface),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: (toQuote != null && !toQuote.allowed)
+                                ? AppColors.error.withAlpha(90)
+                                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                          ),
+                        ),
                         child: Text(
-                          'Rate: \$0.02 - \$0.04 / min • HD WebRTC',
-                          style: TextStyle(fontSize: 11, color: AppColors.secondary, fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          rateNote,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: (toQuote != null && !toQuote.allowed)
+                                ? AppColors.error
+                                : AppColors.lightTextSecondary,
+                          ),
                         ),
                       ),
                     ],
@@ -279,8 +525,17 @@ class _DialpadScreenState extends ConsumerState<DialpadScreen> {
                             ],
                           ),
                           child: IconButton(
-                            icon: const Icon(Icons.phone, color: AppColors.onPrimary, size: 30),
-                            onPressed: _makeCall,
+                            icon: _isCalling
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                      color: AppColors.onPrimary,
+                                      strokeWidth: 2.5,
+                                    ),
+                                  )
+                                : const Icon(Icons.phone, color: AppColors.onPrimary, size: 30),
+                            onPressed: _isCalling ? null : _makeCall,
                           ),
                         ),
                       ),
@@ -291,6 +546,15 @@ class _DialpadScreenState extends ConsumerState<DialpadScreen> {
                         onPressed: _onBackspace,
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextButton.icon(
+                  onPressed: _showCallbackBridgeSheet,
+                  icon: const Icon(Icons.phone_forwarded_rounded, size: 15),
+                  label: const Text(
+                    'Call via SIM Bridge instead',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],

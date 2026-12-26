@@ -1,7 +1,5 @@
 import { ITelecomProvider } from './telecom.interface';
-import { MockTelecomProvider } from './mock.provider';
 import { TelnyxProvider } from './telnyx.provider';
-import { TwilioProvider } from './twilio.provider';
 import { EsimGoProvider } from './esimgo.provider';
 import { EsimAccessProvider } from './esimaccess.provider';
 import { esimRouter } from './esim.router';
@@ -11,13 +9,7 @@ export class TelecomProviderFactory {
     providerName: string,
     overrides?: { apiKey?: string; apiSecret?: string }
   ): ITelecomProvider {
-    const norm = (providerName || 'twilio').toLowerCase().trim();
-
-    if (norm === 'twilio') {
-      const sid = overrides?.apiKey || process.env.TWILIO_ACCOUNT_SID || '';
-      const token = overrides?.apiSecret || process.env.TWILIO_AUTH_TOKEN || '';
-      return new TwilioProvider(sid, token);
-    }
+    const norm = (providerName || 'telnyx').toLowerCase().trim();
 
     if (norm === 'esim_access' || norm === 'esimaccess') {
       const accessCode = overrides?.apiKey || process.env.ESIM_ACCESS_CODE || '';
@@ -38,23 +30,22 @@ export class TelecomProviderFactory {
       return new TelnyxProvider(apiKey);
     }
 
-    // Default to Twilio for numbers/SMS if unmapped, or Mock for safety
-    return new MockTelecomProvider();
+    throw new Error(`Unsupported or unconfigured telecom provider: ${norm}`);
   }
 
   /**
    * Dynamically loads live provider credentials stored in Cloud Firestore (provider_configs),
-   * allowing admins to enter Twilio Account SID and Auth Token directly from the Admin Portal.
+   * allowing admins to configure Telnyx and eSIM provider keys directly from the Admin Portal.
    */
   static async getProviderWithFirestore(
     providerName: string,
     db?: any
   ): Promise<ITelecomProvider> {
-    const norm = (providerName || 'twilio').toLowerCase().trim();
+    const norm = (providerName || 'telnyx').toLowerCase().trim();
 
     if (db) {
       try {
-        const docId = norm === 'twilio' ? 'prov-twilio' :
+        const docId =
           (norm === 'esim_access' || norm === 'esimaccess') ? 'prov-esimaccess' :
           (norm === 'esim_go' || norm === 'esimgo') ? 'prov-esimgo' :
           `prov-${norm}`;
@@ -62,8 +53,8 @@ export class TelecomProviderFactory {
         const docSnap = await db.collection('provider_configs').doc(docId).get();
         if (docSnap.exists) {
           const data = docSnap.data();
-          const apiKey = data?.apiKey || data?.accountSid || '';
-          const apiSecret = data?.apiSecret || data?.authToken || '';
+          const apiKey = data?.apiKey || '';
+          const apiSecret = data?.apiSecret || '';
           if (apiKey || apiSecret) {
             return this.getProvider(norm, { apiKey, apiSecret });
           }

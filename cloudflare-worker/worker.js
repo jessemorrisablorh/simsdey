@@ -87,19 +87,50 @@ async function getGoogleAccessToken(serviceAccount) {
   return cachedAccessToken;
 }
 
-// Find user ID from phone_numbers collection
-async function findUserIdForNumber(projectId, token, phoneNumber) {
-  const cleanNumber = phoneNumber.trim();
+// Look up Telnyx API key from worker env OR Firestore provider_configs
+async function getTelnyxApiKey(projectId, token, env) {
+  const fromEnv = String(env?.TELNYX_API_KEY || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/provider_configs/telnyx`;
+    const res = await fetch(docUrl, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.ok) {
+      const json = await res.json();
+      const k = json?.fields?.apiKey?.stringValue?.trim();
+      if (k) return k;
+    }
+  } catch (_) {}
+  return '';
+}
+
+// Find active number owner + voice routing details from phone_numbers & users collections
+async function findActiveNumberRouting(projectId, token, phoneNumber) {
+  const cleanNumber = String(phoneNumber || '').trim();
+  if (!cleanNumber) return null;
   const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
 
   const queryBody = {
     structuredQuery: {
       from: [{ collectionId: 'phone_numbers' }],
       where: {
-        fieldFilter: {
-          field: { fieldPath: 'phoneNumber' },
-          op: 'EQUAL',
-          value: { stringValue: cleanNumber },
+        compositeFilter: {
+          op: 'AND',
+          filters: [
+            {
+              fieldFilter: {
+                field: { fieldPath: 'phoneNumber' },
+                op: 'EQUAL',
+                value: { stringValue: cleanNumber },
+              },
+            },
+            {
+              fieldFilter: {
+                field: { fieldPath: 'status' },
+                op: 'EQUAL',
+                value: { stringValue: 'active' },
+              },
+            },
+          ],
         },
       },
       limit: 1,
@@ -122,19 +153,48 @@ async function findUserIdForNumber(projectId, token, phoneNumber) {
 
   const data = await res.json();
   if (Array.isArray(data) && data[0] && data[0].document) {
-    const fields = data[0].document.fields;
-    return fields?.userId?.stringValue || null;
+    const fields = data[0].document.fields || {};
+    const userId = fields.userId?.stringValue || null;
+    let sipUsername = fields.sipUsername?.stringValue || '';
+    let forwardingNumber = fields.forwardingNumber?.stringValue || '';
+
+    if (userId && (!sipUsername || !forwardingNumber)) {
+      try {
+        const uUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/users/${encodeURIComponent(userId)}`;
+        const uRes = await fetch(uUrl, { headers: { Authorization: `Bearer ${token}` } });
+        if (uRes.ok) {
+          const uJson = await uRes.json();
+          const uFields = uJson?.fields || {};
+          if (!sipUsername) sipUsername = uFields.telnyxSipUsername?.stringValue || '';
+          if (!forwardingNumber) forwardingNumber = uFields.forwardingNumber?.stringValue || '';
+        }
+      } catch (_) {}
+    }
+
+    return { userId, sipUsername, forwardingNumber };
   }
   return null;
 }
 
+// Find user ID from phone_numbers collection
+async function findUserIdForNumber(projectId, token, phoneNumber) {
+  const info = await findActiveNumberRouting(projectId, token, phoneNumber);
+  return info?.userId || null;
+}
+
 // Handle Telnyx Inbound SMS
 async function handleInboundSms(serviceAccount, payload) {
+  const eventType = String(payload?.data?.event_type || '');
+  const data = payload?.data?.payload || payload;
+  const direction = String(data?.direction || '').toLowerCase();
+  if ((eventType && eventType !== 'message.received') || direction === 'outbound') {
+    return { success: true, ignored: true, reason: 'non_inbound_event' };
+  }
+
   const projectId = serviceAccount.project_id;
   const token = await getGoogleAccessToken(serviceAccount);
 
   // Extract Telnyx SMS payload fields
-  const data = payload?.data?.payload || payload;
   const fromNumber = data.from?.phone_number || data.from || '';
   const toNumber = data.to?.[0]?.phone_number || data.to || '';
   const text = data.text || data.body || '';
@@ -233,87 +293,169 @@ async function handleInboundSms(serviceAccount, payload) {
   return { success: true, userId, convId };
 }
 
-// Handle Telnyx Inbound Voice Call
-async function handleInboundCall(serviceAccount, payload) {
+function decodeClientState(rawState) {
+  if (!rawState || typeof rawState !== 'string') return null;
+  try {
+    return JSON.parse(atob(rawState));
+  } catch {
+    return null;
+  }
+}
+
+// Handle Telnyx Voice Call Webhooks (Inbound WebRTC/Forwarding + Outbound Call-Through Bridge)
+async function handleInboundCall(serviceAccount, payload, env) {
   const projectId = serviceAccount.project_id;
   const token = await getGoogleAccessToken(serviceAccount);
 
-  const body = payload?.data?.payload || payload;
+  const body = payload?.data?.payload || payload || {};
   const callId = body.call_control_id || body.CallSid || crypto.randomUUID();
   const fromNumber = body.from || '';
   const toNumber = body.to || '';
   const eventType = payload?.data?.event_type || 'call.initiated';
+  const direction = String(body.direction || 'incoming').toLowerCase();
+  const clientState = decodeClientState(body.client_state);
 
-  const userId = (await findUserIdForNumber(projectId, token, toNumber)) || 'unknown';
+  const routing = clientState?.userId
+    ? { userId: clientState.userId, sipUsername: '', forwardingNumber: '' }
+    : await findActiveNumberRouting(projectId, token, toNumber);
+  const userId = routing?.userId || 'unknown';
+  const callDocId = clientState?.callDocId || callId;
   const nowIso = new Date().toISOString();
   const basePath = `projects/${projectId}/databases/(default)/documents`;
-  const callDocUrl = `https://firestore.googleapis.com/v1/${basePath}/calls/${callId}`;
+  const callDocUrl = `https://firestore.googleapis.com/v1/${basePath}/calls/${encodeURIComponent(callDocId)}`;
 
-  if (eventType.includes('hangup')) {
-    // Hangup / ended
-    await fetch(`${callDocUrl}?updateMask.fieldPaths=status&updateMask.fieldPaths=endedAt`, {
+  if (eventType === 'call.hangup' || eventType.includes('hangup')) {
+    let durationSeconds = 0;
+    if (body.start_time && body.end_time) {
+      const sMs = Date.parse(body.start_time);
+      const eMs = Date.parse(body.end_time);
+      if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs) {
+        durationSeconds = Math.round((eMs - sMs) / 1000);
+      }
+    }
+    await fetch(
+      `${callDocUrl}?updateMask.fieldPaths=status&updateMask.fieldPaths=endedAt&updateMask.fieldPaths=durationSeconds`,
+      {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            status: { stringValue: durationSeconds > 0 ? 'ended' : 'missed' },
+            endedAt: { timestampValue: nowIso },
+            durationSeconds: { integerValue: String(durationSeconds) },
+          },
+        }),
+      }
+    );
+  } else if (eventType === 'call.answered') {
+    await fetch(`${callDocUrl}?updateMask.fieldPaths=status`, {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        fields: {
-          status: { stringValue: 'ended' },
-          endedAt: { timestampValue: nowIso },
-        },
-      }),
-    });
-  } else {
-    // Call initiated / ringing
-    await fetch(callDocUrl, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        fields: {
-          id: { stringValue: callId },
-          userId: { stringValue: userId },
-          fromNumber: { stringValue: fromNumber },
-          toNumber: { stringValue: toNumber },
-          direction: { stringValue: 'incoming' },
-          status: { stringValue: 'ringing' },
-          startedAt: { timestampValue: nowIso },
-          durationSeconds: { integerValue: '0' },
-        },
+        fields: { status: { stringValue: 'connected' } },
       }),
     });
 
-    // Send Call Ringing Push Notification
-    if (userId !== 'unknown') {
-      try {
-        const fcmUrl = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
-        await fetch(fcmUrl, {
+    // Complete 2-leg outbound Call-Through bridge once Leg A answers
+    if (clientState?.action === 'bridge_outbound' && clientState?.toNumber) {
+      const telnyxKey = await getTelnyxApiKey(projectId, token, env);
+      if (telnyxKey) {
+        await fetch(`https://api.telnyx.com/v2/calls/${encodeURIComponent(callId)}/actions/transfer`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${token}`,
+            Authorization: `Bearer ${telnyxKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            message: {
-              topic: `user_${userId}`,
-              data: {
-                type: 'INCOMING_CALL',
-                callId: callId,
-                fromNumber: fromNumber,
-              },
-            },
+            to: clientState.toNumber,
+            from: clientState.callerNumber || fromNumber,
           }),
-        });
-      } catch (fcmErr) {
-        console.error('FCM call alert error:', fcmErr);
+        }).catch((e) => console.error('Telnyx bridge transfer error:', e));
+      }
+    }
+  } else if (eventType === 'call.initiated') {
+    const isBridgeLeg = clientState?.action === 'bridge_outbound';
+    if (!isBridgeLeg) {
+      await fetch(callDocUrl, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fields: {
+            id: { stringValue: callDocId },
+            userId: { stringValue: userId },
+            fromNumber: { stringValue: fromNumber },
+            toNumber: { stringValue: toNumber },
+            direction: { stringValue: direction === 'outgoing' ? 'outgoing' : 'incoming' },
+            status: { stringValue: 'ringing' },
+            startedAt: { timestampValue: nowIso },
+            durationSeconds: { integerValue: '0' },
+          },
+        }),
+      });
+
+      // Transfer inbound PSTN call to owner's WebRTC SIP client or fallback forwarding number
+      const targetUri = routing?.sipUsername
+        ? `sip:${routing.sipUsername}@sip.telnyx.com`
+        : (routing?.forwardingNumber || '');
+      if (direction !== 'outgoing' && targetUri) {
+        const telnyxKey = await getTelnyxApiKey(projectId, token, env);
+        if (telnyxKey) {
+          await fetch(`https://api.telnyx.com/v2/calls/${encodeURIComponent(callId)}/actions/transfer`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${telnyxKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              to: targetUri,
+              from: fromNumber,
+              from_display_name: fromNumber,
+            }),
+          }).catch((e) => console.error('Telnyx inbound transfer error:', e));
+        }
+      }
+
+      if (userId !== 'unknown' && direction !== 'outgoing') {
+        try {
+          const fcmUrl = `https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`;
+          await fetch(fcmUrl, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              message: {
+                topic: `user_${userId}`,
+                notification: {
+                  title: `Incoming call from ${fromNumber}`,
+                  body: `Ringing your Simsdey line ${toNumber}`,
+                },
+                data: {
+                  type: 'INCOMING_CALL',
+                  callId: callDocId,
+                  fromNumber: fromNumber,
+                },
+              },
+            }),
+          });
+        } catch (fcmErr) {
+          console.error('FCM call alert error:', fcmErr);
+        }
       }
     }
   }
 
-  return { success: true, callId, status: eventType };
+  return { success: true, callId: callDocId, status: eventType };
 }
 
 // Send Broadcast Push Notification to FCM topics and individual user channels
@@ -455,7 +597,7 @@ export default {
 
     // 2. Inbound Voice Call Webhook
     if (path === '/webhooks/call' || path === '/telecomcallwebhook') {
-      const result = await handleInboundCall(serviceAccount, payload);
+      const result = await handleInboundCall(serviceAccount, payload, env);
       return new Response(JSON.stringify(result), {
         headers: { 'Content-Type': 'application/json' },
       });
@@ -477,7 +619,7 @@ export default {
         headers: { 'Content-Type': 'application/json' },
       });
     } else if (eventType.startsWith('call.')) {
-      const result = await handleInboundCall(serviceAccount, payload);
+      const result = await handleInboundCall(serviceAccount, payload, env);
       return new Response(JSON.stringify(result), {
         headers: { 'Content-Type': 'application/json' },
       });

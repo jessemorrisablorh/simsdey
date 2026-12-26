@@ -23,7 +23,7 @@ class PaystackCheckoutScreen extends ConsumerStatefulWidget {
   final double usdAmount;
   final double localAmount;
   final CurrencyModel currency;
-  final String orderType; // 'deposit' | 'esim' | 'number' | 'sms'
+  final String orderType; // 'deposit' | 'esim' | 'number' | 'sms' | 'talk_pack'
   final Map<String, dynamic>? orderMetadata;
 
   const PaystackCheckoutScreen({
@@ -203,54 +203,92 @@ class _PaystackCheckoutScreenState
       // 2. Fulfill order according to orderType
       if (widget.orderType == 'esim') {
         final plan = widget.orderMetadata?['plan'] as ESimProduct?;
+        final bonusUsed =
+            (widget.orderMetadata?['referral_discount_used'] as num?)?.toDouble() ?? 0.0;
         if (plan != null) {
-          await ref
+          final esimOrder = await ref
               .read(esimControllerProvider.notifier)
               .purchaseEsimWithPaystack(
                 product: plan,
                 paystackReference: widget.initResult.reference,
                 amountInGhs: widget.initResult.amountGhs,
                 channel: 'Paystack In-App Checkout',
+                referralDiscountUsed: bonusUsed,
               );
+          if (esimOrder == null) {
+            throw Exception('eSIM provisioning did not complete.');
+          }
         }
       } else if (widget.orderType == 'number') {
         final number = widget.orderMetadata?['number'] as AvailablePhoneNumber?;
         final period =
             widget.orderMetadata?['period'] as RentalBillingPeriod? ??
             RentalBillingPeriod.monthly;
+        final bonusUsed =
+            (widget.orderMetadata?['referral_discount_used'] as num?)?.toDouble() ?? 0.0;
         if (number != null) {
-          await ref
-              .read(numbersControllerProvider.notifier)
-              .rentNumber(number: number, billingPeriod: period);
+          final rentedNumber = await ref.read(numbersControllerProvider.notifier).rentNumber(
+                number: number,
+                billingPeriod: period,
+                paymentMethod: 'paystack',
+                paystackReference: widget.initResult.reference,
+                amountInGhs: widget.initResult.amountGhs,
+                referralDiscountUsed: bonusUsed,
+              );
+          if (rentedNumber == null) {
+            throw Exception('Number provisioning did not complete.');
+          }
         }
       } else if (widget.orderType == 'sms') {
         final serviceId =
-            widget.orderMetadata?['service_id'] as String? ?? 'wa';
+            widget.orderMetadata?['service_id'] as String? ?? 'whatsapp';
         final serviceName =
             widget.orderMetadata?['service_name'] as String? ?? 'Service';
         final countryCode =
-            widget.orderMetadata?['country_code'] as String? ?? '1';
+            widget.orderMetadata?['country_code'] as String? ?? 'US';
         final countryName =
-            widget.orderMetadata?['country_name'] as String? ?? 'Global';
+            widget.orderMetadata?['country_name'] as String? ?? 'United States';
+        final originalUsdAmount =
+            (widget.orderMetadata?['original_usd_amount'] as num?)?.toDouble() ??
+            widget.usdAmount;
+        final bonusUsed =
+            (widget.orderMetadata?['referral_discount_used'] as num?)?.toDouble() ?? 0.0;
         final serviceOption = SmsServiceOption(
           id: serviceId,
           name: serviceName,
           category: 'Verification',
           icon: Icons.sms_outlined,
-          basePriceUsd: widget.usdAmount,
+          basePriceUsd: originalUsdAmount,
           popularityRank: 1,
         );
-        await ref
+        final smsOrder = await ref
             .read(smsActivationControllerProvider.notifier)
             .orderActivation(
               service: serviceOption,
               countryCode: countryCode,
               countryName: countryName,
-              retailPriceUsd: widget.usdAmount,
+              retailPriceUsd: originalUsdAmount,
               retailPriceGhs: widget.initResult.amountGhs,
               paymentMethod: 'paystack',
               paystackReference: widget.initResult.reference,
+              referralDiscountUsed: bonusUsed,
             );
+        if (smsOrder == null) {
+          throw Exception('SMS activation provisioning did not complete.');
+        }
+      } else if (widget.orderType == 'talk_pack') {
+        final pack = widget.orderMetadata?['pack'] as TalkTextPack? ?? TalkTextPack.starterBoost;
+        final ok = await ref
+            .read(numbersControllerProvider.notifier)
+            .purchaseTalkTextPack(
+              pack: pack,
+              paymentMethod: 'paystack',
+              paystackReference: widget.initResult.reference,
+              amountInGhs: widget.initResult.amountGhs,
+            );
+        if (!ok) {
+          throw Exception('Talk & Text pack activation did not complete.');
+        }
       } else {
         // Default: Simsdey Wallet Deposit
         final depositOk = await ref
@@ -711,6 +749,11 @@ class _PaystackCheckoutScreenState
       successTitle = 'Verification Number Assigned!';
       successMessage =
           'Payment received. Your temporary SMS verification number is live and waiting for OTP incoming codes.';
+    } else if (widget.orderType == 'talk_pack') {
+      final pack = widget.orderMetadata?['pack'] as TalkTextPack? ?? TalkTextPack.starterBoost;
+      successTitle = 'Talk & Text Credits Added!';
+      successMessage =
+          '+${pack.voiceMinutes} call minutes and +${pack.smsCount} SMS credits have been added to your account.';
     }
 
     return Scaffold(
@@ -806,6 +849,7 @@ class _PaystackCheckoutScreenState
                     onPressed: () {
                       if (widget.orderType == 'esim') {
                         context.go('/home');
+                        context.push('/my-esims');
                       } else if (widget.orderType == 'number') {
                         context.go('/numbers');
                       } else {

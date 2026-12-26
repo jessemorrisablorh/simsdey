@@ -10,6 +10,7 @@ import '../../../shared/widgets/custom_button.dart';
 import '../../../shared/widgets/email_verification_dialog.dart';
 import '../../../shared/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../referral/services/referral_service.dart';
 import '../../wallet/providers/wallet_provider.dart';
 import '../models/phone_number_model.dart';
 import '../providers/numbers_provider.dart';
@@ -54,13 +55,20 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
     setState(() => _isProcessing = true);
 
     try {
-      final priceUsd = _selectedPriceUsd;
+      final originalPriceUsd = _selectedPriceUsd;
+      final discountInfo = ReferralService().calculateDiscount(
+        availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+        originalPriceUsd: originalPriceUsd,
+      );
+      final bonusDiscountUsd = discountInfo.discountUsd;
+      final priceUsd = discountInfo.payableUsd;
+
       final wallet = ref.read(walletStreamProvider).value;
       final walletBalance = wallet?.balance ?? 0.0;
       final currency = ref.read(activeCurrencyProvider);
 
-      // 1. Wallet-First Instant Deduction
-      if (walletBalance >= priceUsd) {
+      // 1. Wallet-First / Full-Bonus Instant Deduction
+      if (priceUsd <= 0 || walletBalance >= priceUsd) {
         final rented = await ref.read(numbersControllerProvider.notifier).rentNumber(
               number: widget.number,
               billingPeriod: _selectedPeriod,
@@ -87,7 +95,10 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
           );
         }
       } else {
-        // 2. Gateway Checkout (Paystack Mobile Money / Cards)
+        // 2. Precheck carrier balance & live number availability BEFORE Paystack checkout
+        await ref.read(numbersControllerProvider.notifier).precheckNumber(widget.number);
+
+        // 3. Gateway Checkout (Paystack Mobile Money / Cards)
         final email = user?.email ?? 'customer@simsdey.com';
         final amountGhs = PaystackService.convertUsdToGhs(priceUsd);
 
@@ -101,6 +112,7 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
             'number_id': widget.number.id,
             'billing_period': _selectedPeriod.name,
             'order_type': 'number',
+            'referral_discount_used': bonusDiscountUsd,
           },
         );
 
@@ -117,6 +129,7 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
             'orderMetadata': {
               'number': widget.number,
               'period': _selectedPeriod,
+              'referral_discount_used': bonusDiscountUsd,
             },
           });
         } else {
@@ -144,10 +157,19 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
   @override
   Widget build(BuildContext context) {
     final currency = ref.watch(activeCurrencyProvider);
+    final user = ref.watch(currentUserProvider);
     final wallet = ref.watch(walletStreamProvider).value;
     final walletBalance = wallet?.balance ?? 0.0;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final hasSufficientWallet = walletBalance >= _selectedPriceUsd;
+    final discountInfo = ReferralService().calculateDiscount(
+      availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+      originalPriceUsd: _selectedPriceUsd,
+    );
+    final bonusDiscountUsd = discountInfo.discountUsd;
+    final netPayableUsd = discountInfo.payableUsd;
+    final hasWelcomeCredit = (user?.referralBonusCredit ?? 0.0) > 0;
+    final meetsReferralMin = discountInfo.meetsMinimumOrder;
+    final hasSufficientWallet = netPayableUsd <= 0 || walletBalance >= netPayableUsd;
 
     return Scaffold(
       appBar: AppBar(
@@ -193,10 +215,10 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
                 usdPrice: widget.number.monthlyPrice,
                 dailyBreakdownUsd: widget.number.monthlyPrice / 30.0,
                 features: const [
+                  'Includes 20 Call Mins + 25 Outbound SMS',
                   'Unlimited incoming SMS & OTP verifications',
-                  'High-definition voice calling & voicemail',
-                  'Dedicated private line (never shared)',
-                  'Cancel anytime with no lock-in contract',
+                  'In-App VoIP calling & call routing',
+                  'Dedicated private line (cancel anytime)',
                 ],
                 isRecommended: true,
                 isDark: isDark,
@@ -212,9 +234,9 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
                 usdPrice: widget.number.weeklyPrice,
                 dailyBreakdownUsd: widget.number.weeklyPrice / 7.0,
                 features: const [
-                  'Full SMS reception & transmission',
-                  'Inbound & outbound voice capabilities',
-                  'Option to extend to monthly anytime',
+                  'Includes 10 Call Mins + 10 Outbound SMS',
+                  'Unlimited incoming SMS & alerts',
+                  'Inbound & outbound in-app VoIP calls',
                 ],
                 isRecommended: false,
                 isDark: isDark,
@@ -230,9 +252,9 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
                 usdPrice: widget.number.dailyPrice,
                 dailyBreakdownUsd: null,
                 features: const [
+                  'Includes 5 Call Mins + 5 Outbound SMS',
                   'Immediate 24-hour phone activation',
-                  'Instant SMS OTP verification codes',
-                  'Zero commitment trial access',
+                  'Instant SMS & call testing access',
                 ],
                 isRecommended: false,
                 isDark: isDark,
@@ -241,6 +263,71 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
               const SizedBox(height: 18),
 
               // 4. Payment Method & Wallet Card
+              if (bonusDiscountUsd > 0) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withAlpha(20),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.success.withAlpha(80)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.card_giftcard_rounded, size: 18, color: AppColors.success),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Referral Welcome Bonus Applied',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '-${currency.format(bonusDiscountUsd, isUsd: true)}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ] else if (hasWelcomeCredit && !meetsReferralMin) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withAlpha(18),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppColors.warning.withAlpha(70)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.card_giftcard_rounded, size: 18, color: AppColors.warning),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Your \$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome bonus unlocks on orders of \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ (kept safe for later).',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.warning,
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               _buildPaymentSummaryCard(
                 walletBalance: walletBalance,
                 hasSufficientWallet: hasSufficientWallet,
@@ -251,9 +338,11 @@ class _NumberPricingPlansScreenState extends ConsumerState<NumberPricingPlansScr
 
               // 5. Checkout Action Button
               CustomButton(
-                label: hasSufficientWallet
-                    ? 'Rent with Wallet (${currency.format(_selectedPriceUsd, isUsd: true)})'
-                    : 'Proceed to Payment (${currency.format(_selectedPriceUsd, isUsd: true)})',
+                label: netPayableUsd <= 0
+                    ? 'Activate Free with Referral Bonus'
+                    : hasSufficientWallet
+                        ? 'Rent with Wallet (${currency.format(netPayableUsd, isUsd: true)})'
+                        : 'Proceed to Payment (${currency.format(netPayableUsd, isUsd: true)})',
                 isLoading: _isProcessing,
                 onPressed: _handleContinue,
               ),

@@ -1,22 +1,25 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { X, Wallet, ShieldCheck, AlertCircle, RefreshCw, CreditCard } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { formatDataAllowance, formatGhs } from '../utils/formatters';
 import { 
   convertUsdToGhs, 
   initializePaystackCheckout, 
-  LIVE_PAYSTACK_PUBLIC_KEY 
+  LIVE_PAYSTACK_PUBLIC_KEY,
+  savePendingPaystackOrder
 } from '../services/paystackService';
 import { getActiveProviderConfig } from '../services/providerConfigService';
-import { purchaseEsimOrder, purchaseEsimWithPaystackOrder } from '../services/telecomService';
+import { precheckEsimPurchase, purchaseEsimOrder, purchaseEsimWithPaystackOrder } from '../services/telecomService';
+import { MIN_REFERRAL_ORDER_USD, WELCOME_BONUS_USD, calculateReferralDiscount } from '../services/referralService';
 
 /**
  * PaystackPaymentModal
  * 1-to-1 Web implementation of Flutter:
  * lib/features/esim/widgets/paystack_payment_sheet.dart
  */
-export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess }) {
-  const { currentUser, walletBalance, formatPrice } = useAuth();
+export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess, onRequireAuth }) {
+  const { currentUser, userProfile, walletBalance, formatPrice } = useAuth();
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
 
@@ -32,13 +35,19 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
 
   if (!isOpen || !plan) return null;
 
-  const planPriceUsd = Number(plan.price || plan.priceUsd || 0);
+  const rawPriceUsd = Number(plan.price || plan.priceUsd || 0);
+  const { discountUsd, payableUsd: planPriceUsd, meetsMinimumOrder } = calculateReferralDiscount(userProfile, rawPriceUsd);
+  const hasWelcomeCredit = Number(userProfile?.referralBonusCredit || 0) > 0;
   const planPriceGhs = convertUsdToGhs(planPriceUsd);
-  const hasSufficientWallet = walletBalance >= planPriceUsd;
+  const hasSufficientWallet = planPriceUsd <= 0 || walletBalance >= planPriceUsd;
 
   const handlePayment = async () => {
     if (!currentUser) {
-      setErrorMessage('Please sign in to proceed with this purchase.');
+      if (onRequireAuth) {
+        onRequireAuth();
+      } else {
+        setErrorMessage('Please sign in to proceed with this purchase.');
+      }
       return;
     }
 
@@ -46,16 +55,17 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
     setErrorMessage(null);
 
     try {
-      // 1. Universal Wallet-First Payment Check (lib/features/esim/widgets/paystack_payment_sheet.dart lines 55-64)
+      // 1. Universal Wallet-First / Full-Bonus Payment Check
       if (hasSufficientWallet) {
         const order = await purchaseEsimOrder({
           userId: currentUser.uid,
           userEmail: currentUser.email,
           plan: {
             ...plan,
-            price: planPriceUsd,
+            price: rawPriceUsd,
           },
           paymentMethod: 'wallet',
+          discountUsd,
         });
         setIsProcessing(false);
         onSuccess(order);
@@ -63,7 +73,10 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
         return;
       }
 
-      // 2. Insufficient Wallet Balance -> Initialize Payment Gateway via Paystack API (lines 66-98)
+      // 2. Insufficient Wallet Balance -> Precheck live eSIM Access balance BEFORE Paystack
+      await precheckEsimPurchase(plan);
+
+      // 3. Initialize Payment Gateway via Paystack API
       const paystackConfig = getActiveProviderConfig('paystack');
       const publicKey = paystackConfig?.apiKey || LIVE_PAYSTACK_PUBLIC_KEY;
 
@@ -104,18 +117,23 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
                   userEmail: currentUser.email,
                   plan: {
                     ...plan,
-                    price: planPriceUsd,
+                    price: rawPriceUsd,
                   },
                   paystackReference: response.reference || initResult.reference,
                   amountInGhs: initResult.amountGhs,
                   channel: response.channel || 'paystack_inline',
+                  discountUsd,
                 });
                 setIsProcessing(false);
                 onSuccess(order);
                 onClose();
               } catch (err) {
                 console.error('[Paystack Callback] Provision error:', err);
-                setErrorMessage(`eSIM provisioning error: ${err.message}`);
+                setErrorMessage(
+                  err?.autoRefundedToWallet
+                    ? err.message
+                    : `eSIM provisioning error: ${err.message}`
+                );
                 setIsProcessing(false);
               }
             })();
@@ -126,7 +144,18 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
         });
         handler.openIframe();
       } else if (initResult.authorizationUrl) {
-        // Fallback: Redirect to Paystack Hosted Checkout
+        // Fallback: Redirect to Paystack Hosted Checkout (persist pending order so /wallet?ref= fulfills it)
+        savePendingPaystackOrder(initResult.reference, {
+          kind: 'esim',
+          userId: currentUser.uid,
+          userEmail: currentUser.email,
+          plan: {
+            ...plan,
+            price: rawPriceUsd,
+          },
+          amountInGhs: initResult.amountGhs,
+          discountUsd,
+        });
         window.location.href = initResult.authorizationUrl;
       } else {
         throw new Error('Paystack gateway could not be loaded.');
@@ -139,9 +168,15 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div 
-        className="bg-obsidian-surface border border-obsidian-border rounded-[28px] max-w-lg w-full p-6 sm:p-7 relative shadow-2xl overflow-hidden"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      onClick={() => !isProcessing && onClose()}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="esim-checkout-heading"
+        className="bg-obsidian-surface border border-obsidian-border rounded-[28px] max-w-lg w-full p-6 sm:p-7 relative shadow-2xl overflow-y-auto max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Handle */}
@@ -154,18 +189,20 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
               {plan.flag || '🌐'}
             </span>
             <div>
-              <h3 className="font-extrabold text-white text-base sm:text-lg leading-tight line-clamp-1">
+              <h3 id="esim-checkout-heading" className="font-extrabold text-white text-base sm:text-lg leading-tight line-clamp-1">
                 {plan.name}
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5">
                 {plan.countryName} • {formatDataAllowance(plan.dataAllowanceMb)} ({plan.validityDays} Days)
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isProcessing}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-obsidian-card transition-colors disabled:opacity-50"
+            aria-label="Close eSIM checkout modal"
+            className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-obsidian-card transition-colors disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -179,6 +216,19 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
               {formatGhs(planPriceGhs)}
             </span>
           </div>
+          {discountUsd > 0 && (
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-obsidian-border/60">
+              <span className="text-xs font-semibold text-emerald-400">Referral Welcome Bonus</span>
+              <span className="text-xs font-extrabold text-emerald-400">
+                -{formatPrice(discountUsd)} (-${discountUsd.toFixed(2)})
+              </span>
+            </div>
+          )}
+          {discountUsd === 0 && hasWelcomeCredit && !meetsMinimumOrder && (
+            <div className="mt-2 pt-2 border-t border-obsidian-border/60 text-[11px] font-medium text-amber-400">
+              Your {formatPrice(WELCOME_BONUS_USD)} welcome bonus unlocks on orders of ${MIN_REFERRAL_ORDER_USD.toFixed(0)}+ (kept safe for later).
+            </div>
+          )}
           <div className="flex items-center justify-between mt-2 pt-2 border-t border-obsidian-border/60">
             <span className="text-xs text-slate-400">Base USD Equivalent</span>
             <span className="text-xs font-semibold text-slate-200">
@@ -224,8 +274,20 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
         )}
 
         {/* Make Payment Button (Matching Flutter line 413: 'Make Payment') */}
-        <div className="mt-6">
+        <div className="mt-6 space-y-2.5">
+          <p className="text-[11px] text-slate-300 text-center leading-relaxed">
+            By proceeding, you agree to our{' '}
+            <Link to="/terms" onClick={onClose} className="text-brand-400 underline hover:text-brand-300">
+              Terms
+            </Link>{' '}
+            and{' '}
+            <Link to="/refund-policy" onClick={onClose} className="text-brand-400 underline hover:text-brand-300">
+              Refund Policy
+            </Link>{' '}
+            (installed or carrier-locked eSIMs are non-refundable).
+          </p>
           <button
+            type="button"
             onClick={handlePayment}
             disabled={isProcessing}
             className="w-full h-13 py-3.5 px-6 rounded-2xl bg-brand-500 text-obsidian-bg font-extrabold text-base hover:bg-brand-400 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-lg shadow-brand-500/20 disabled:opacity-50"
@@ -235,6 +297,8 @@ export default function PaystackPaymentModal({ isOpen, onClose, plan, onSuccess 
                 <RefreshCw className="w-5 h-5 animate-spin" />
                 <span>Processing Payment...</span>
               </>
+            ) : !currentUser ? (
+              <span>Sign In to Purchase</span>
             ) : (
               <span>Make Payment</span>
             )}

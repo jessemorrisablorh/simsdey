@@ -7,6 +7,7 @@ import '../../features/auth/providers/auth_provider.dart';
 class CurrencyNotifier extends Notifier<CurrencyModel> {
   @override
   CurrencyModel build() {
+    ref.watch(usdToGhsRateProvider);
     final user = ref.watch(currentUserProvider);
     if (user != null && user.currency.isNotEmpty) {
       return CurrencyService.getCurrency(user.currency);

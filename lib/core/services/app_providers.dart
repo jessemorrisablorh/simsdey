@@ -28,6 +28,11 @@ final withdrawalFeeRateProvider = StreamProvider<double>((ref) {
   return ref.watch(firestoreServiceProvider).watchWithdrawalFeePercentage();
 });
 
+/// Dynamic USD -> GHS Exchange Rate Provider (Admin-configurable in Firestore)
+final usdToGhsRateProvider = StreamProvider<double>((ref) {
+  return ref.watch(firestoreServiceProvider).watchUsdToGhsRate();
+});
+
 /// Dynamic Social Media Links Provider (Instagram, Facebook, X)
 final socialLinksProvider = StreamProvider<Map<String, String>>((ref) {
   return ref.watch(firestoreServiceProvider).watchSocialLinks();
@@ -37,16 +42,6 @@ final socialLinksProvider = StreamProvider<Map<String, String>>((ref) {
 final supportEmailProvider = StreamProvider<String>((ref) {
   return ref.watch(firestoreServiceProvider).watchSupportEmail();
 });
-
-/// Environment Mode Toggle (Development Mode / Mock vs Production Mode)
-class DevModeNotifier extends Notifier<bool> {
-  @override
-  bool build() => true;
-
-  void setMode(bool val) => state = val;
-}
-
-final devModeEnabledProvider = NotifierProvider<DevModeNotifier, bool>(DevModeNotifier.new);
 
 /// Active eSIM Supplier Selection ('esim_access' | 'esim_go')
 class ActiveEsimSupplierNotifier extends Notifier<String> {
@@ -59,7 +54,7 @@ class ActiveEsimSupplierNotifier extends Notifier<String> {
 final activeEsimSupplierProvider =
     NotifierProvider<ActiveEsimSupplierNotifier, String>(ActiveEsimSupplierNotifier.new);
 
-/// Active Virtual Numbers Supplier Selection ('telnyx' | 'twilio')
+/// Active Virtual Numbers Supplier Selection ('telnyx')
 class ActiveNumbersSupplierNotifier extends Notifier<String> {
   @override
   String build() => 'telnyx'; // Defaults to Telnyx for max profit margin
@@ -84,10 +79,6 @@ final telecomServiceProvider = Provider<TelecomProviderInterface>((ref) {
     (c) => c.providerName == 'esim_go' || c.providerName == 'esimgo',
     orElse: () => null,
   );
-  final twilioConfig = configs.cast<dynamic>().firstWhere(
-    (c) => c.providerName == 'twilio',
-    orElse: () => null,
-  );
   final telnyxConfig = configs.cast<dynamic>().firstWhere(
     (c) => c.providerName == 'telnyx',
     orElse: () => null,
@@ -99,12 +90,6 @@ final telecomServiceProvider = Provider<TelecomProviderInterface>((ref) {
   final esimGoKey = (esimGoConfig?.apiKey != null && esimGoConfig!.apiKey.isNotEmpty)
       ? esimGoConfig.apiKey
       : null;
-  final twilioSid = (twilioConfig?.apiKey != null && twilioConfig!.apiKey.isNotEmpty)
-      ? twilioConfig.apiKey
-      : null;
-  final twilioToken = (twilioConfig?.apiSecret != null && twilioConfig!.apiSecret.isNotEmpty)
-      ? twilioConfig.apiSecret
-      : null;
   final telnyxKey = (telnyxConfig?.apiKey != null && telnyxConfig!.apiKey.isNotEmpty)
       ? telnyxConfig.apiKey
       : null;
@@ -114,8 +99,6 @@ final telecomServiceProvider = Provider<TelecomProviderInterface>((ref) {
     activeNumbersSupplier: activeNumbers,
     esimAccessCode: esimAccessKey,
     esimGoApiKey: esimGoKey,
-    twilioSid: twilioSid,
-    twilioToken: twilioToken,
     telnyxApiKey: telnyxKey,
   );
 });
@@ -124,22 +107,20 @@ final smsActivationRouterProvider = Provider<MultiSupplierActivationRouter>((ref
   final firestore = ref.watch(firestoreServiceProvider);
   final configs = ref.watch(appProviderConfigsStreamProvider).value ?? firestore.providerConfigs;
 
-  final smsPoolConfig = configs.cast<dynamic>().firstWhere(
-    (c) => c.providerName == 'smspool',
-    orElse: () => null,
-  );
   final fiveSimConfig = configs.cast<dynamic>().firstWhere(
     (c) => c.providerName == '5sim',
     orElse: () => null,
   );
-  final smsActivateConfig = configs.cast<dynamic>().firstWhere(
-    (c) => c.providerName == 'sms_activate',
-    orElse: () => null,
+  final heroSmsConfig = configs.cast<dynamic>().firstWhere(
+    (c) => c.providerName == 'herosms' && (c.apiKey?.toString().trim().isNotEmpty ?? false),
+    orElse: () => configs.cast<dynamic>().firstWhere(
+      (c) => c.providerName == 'sms_activate' || c.providerName == 'herosms',
+      orElse: () => null,
+    ),
   );
 
   return MultiSupplierActivationRouter(
-    smsPoolApiKey: smsPoolConfig?.apiKey,
     fiveSimApiKey: fiveSimConfig?.apiKey,
-    smsActivateApiKey: smsActivateConfig?.apiKey,
+    smsActivateApiKey: heroSmsConfig?.apiKey,
   );
 });

@@ -14,7 +14,7 @@ class ESimProduct {
   final double price;
   final double providerCost;
   final String currency;
-  final String provider; // 'esim_go', 'telnyx', 'mock'
+  final String provider; // 'esim_access', 'esim_go', 'telnyx'
   final bool isUnlimited;
   final String instructions;
   final bool isActive;
@@ -199,15 +199,22 @@ class ESimOrder {
       iccid: map['iccid'] as String? ?? '',
       provider: map['provider'] as String? ?? 'esim_go',
       purchasePrice: (map['purchasePrice'] as num?)?.toDouble() ?? 0.0,
-      purchasedAt: map['purchasedAt'] != null
-          ? DateTime.tryParse(map['purchasedAt'].toString()) ?? DateTime.now()
-          : DateTime.now(),
-      expiresAt: map['expiresAt'] != null
-          ? DateTime.tryParse(map['expiresAt'].toString()) ??
-              DateTime.now().add(const Duration(days: 7))
-          : DateTime.now().add(const Duration(days: 7)),
+      purchasedAt: _parseFlexibleDate(map['purchasedAt']) ?? DateTime.now(),
+      expiresAt: _parseFlexibleDate(map['expiresAt']) ??
+          DateTime.now().add(const Duration(days: 7)),
       topUpAvailable: map['topUpAvailable'] as bool? ?? true,
     );
+  }
+
+  static DateTime? _parseFlexibleDate(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value;
+    try {
+      final dynamic dyn = value;
+      final dt = dyn.toDate();
+      if (dt is DateTime) return dt;
+    } catch (_) {}
+    return DateTime.tryParse(value.toString());
   }
 
   Map<String, dynamic> toMap() {

@@ -48,6 +48,16 @@ class _NumberMarketplaceScreenState extends ConsumerState<NumberMarketplaceScree
         title: const Text('Virtual Numbers'),
         actions: [
           IconButton(
+            tooltip: 'Messages',
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
+            onPressed: () => context.push('/sms'),
+          ),
+          IconButton(
+            tooltip: 'Phone Dialer',
+            icon: const Icon(Icons.dialpad_rounded),
+            onPressed: () => context.push('/dialpad'),
+          ),
+          IconButton(
             tooltip: 'SMS OTP Verification',
             icon: const Icon(Icons.mark_email_read_outlined),
             onPressed: () => context.push('/sms-verification'),
@@ -94,9 +104,7 @@ class _NumberMarketplaceScreenState extends ConsumerState<NumberMarketplaceScree
                                 isExpanded: true,
                                 items: const [
                                   DropdownMenuItem(value: 'US', child: Text('🇺🇸 United States (+1)')),
-                                  DropdownMenuItem(value: 'GB', child: Text('🇬🇧 United Kingdom (+44)')),
                                   DropdownMenuItem(value: 'CA', child: Text('🇨🇦 Canada (+1)')),
-                                  DropdownMenuItem(value: 'DE', child: Text('🇩🇪 Germany (+49)')),
                                 ],
                                 onChanged: (val) {
                                   if (val != null) {
@@ -182,7 +190,13 @@ class _NumberMarketplaceScreenState extends ConsumerState<NumberMarketplaceScree
                   );
                 },
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (e, _) => Center(child: Text('Error loading numbers: $e')),
+                error: (e, _) => EmptyStateView(
+                  icon: Icons.phone_disabled_rounded,
+                  title: 'Virtual numbers unavailable',
+                  message: e.toString().replaceAll('Exception: ', ''),
+                  actionLabel: 'Retry',
+                  onAction: () => ref.invalidate(availableNumbersProvider),
+                ),
               ),
             ),
           ],
@@ -253,12 +267,12 @@ class _NumberMarketplaceScreenState extends ConsumerState<NumberMarketplaceScree
               runSpacing: 6,
               children: [
                 StatusBadge(
-                  label: item.supportsSms ? '✓ Send/Receive SMS' : '✕ No SMS',
+                  label: item.supportsSms ? '✓ SMS Enabled' : '✕ No SMS',
                   color: item.supportsSms ? AppColors.success : AppColors.error,
                   showDot: false,
                 ),
                 StatusBadge(
-                  label: item.supportsVoice ? '✓ Make/Receive Calls' : '✕ No Voice',
+                  label: item.supportsVoice ? '✓ Voice Enabled' : '✕ No Voice',
                   color: item.supportsVoice ? AppColors.success : AppColors.error,
                   showDot: false,
                 ),

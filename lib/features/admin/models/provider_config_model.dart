@@ -2,13 +2,13 @@ import '../../../core/constants/telecom_constants.dart';
 
 class ProviderConfigModel {
   final String id;
-  final String providerName; // 'twilio', 'esim_access', 'esim_go', 'telnyx', 'mock'
+  final String providerName; // 'telnyx', 'esim_access', 'esim_go'
   final String displayName;
   final String serviceType; // 'all', 'esim', 'numbers', 'sms', 'voice'
   final ProviderEnvStatus status;
   final String secretKeyRef; // GCP Secret Manager key name
-  final String apiKey; // e.g. Twilio Account SID or API Key
-  final String apiSecret; // e.g. Twilio Auth Token or Secret
+  final String apiKey; // e.g. API Key or Access Code
+  final String apiSecret; // e.g. API Secret Token
   final String webhookEndpoint;
   final bool isDefault;
   final List<String> supportedCountries;
@@ -36,14 +36,14 @@ class ProviderConfigModel {
   factory ProviderConfigModel.fromMap(Map<String, dynamic> map, String docId) {
     return ProviderConfigModel(
       id: docId,
-      providerName: map['providerName'] as String? ?? 'mock',
-      displayName: map['displayName'] as String? ?? 'Mock Telecom Provider',
+      providerName: map['providerName'] as String? ?? '',
+      displayName: map['displayName'] as String? ?? 'Telecom Provider',
       serviceType: map['serviceType'] as String? ?? 'all',
       status: ProviderEnvStatus.values.firstWhere(
         (e) => e.name == map['status'],
         orElse: () => ProviderEnvStatus.testing,
       ),
-      secretKeyRef: map['secretKeyRef'] as String? ?? 'secrets/mock_key',
+      secretKeyRef: map['secretKeyRef'] as String? ?? '',
       apiKey: map['apiKey'] as String? ?? '',
       apiSecret: map['apiSecret'] as String? ?? '',
       webhookEndpoint: map['webhookEndpoint'] as String? ?? '',

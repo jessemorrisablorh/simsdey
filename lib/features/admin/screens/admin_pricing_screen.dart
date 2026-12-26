@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../core/services/app_providers.dart';
+import '../../../core/services/paystack_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/status_badge.dart';
@@ -127,9 +129,68 @@ class _AdminPricingScreenState extends ConsumerState<AdminPricingScreen> {
     );
   }
 
+  void _editUsdToGhsRate(double currentRate) {
+    final rateController = TextEditingController(text: currentRate.toStringAsFixed(2));
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text('Edit USD → GHS Exchange Rate'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This rate controls all Paystack GHS checkouts and Ghana Cedi displays across the mobile app and website.',
+                style: TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: rateController,
+                decoration: const InputDecoration(
+                  labelText: '1 USD equals (GH₵)',
+                  prefixText: 'GH₵ ',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final parsed = double.tryParse(rateController.text.trim());
+              if (parsed == null || parsed <= 0 || parsed >= 1000) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Please enter a valid rate between 0.01 and 999.')),
+                );
+                return;
+              }
+              await ref.read(adminControllerProvider.notifier).updateUsdToGhsRate(parsed);
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Updated USD → GHS rate to GH₵ ${parsed.toStringAsFixed(2)}.')),
+                );
+              }
+            },
+            child: const Text('Save FX Rate'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final rulesAsync = ref.watch(adminPricingRulesProvider);
+    final fxRateAsync = ref.watch(usdToGhsRateProvider);
+    final currentFxRate = fxRateAsync.value ?? PaystackService.currentUsdToGhsRate;
     final theme = Theme.of(context);
 
     return SingleChildScrollView(
@@ -159,7 +220,56 @@ class _AdminPricingScreenState extends ConsumerState<AdminPricingScreen> {
             'Telecom prices are never hardcoded. Selling prices are automatically calculated from wholesale provider costs + percentage markup + platform fixed surcharge.',
             style: TextStyle(fontSize: 13, color: AppColors.lightTextSecondary),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 16),
+
+          // Live Exchange Rate Card
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16.0),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondary.withAlpha(25),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.currency_exchange, color: AppColors.secondary, size: 22),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Live USD → GHS Exchange Rate',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '\$1.00 USD = GH₵ ${currentFxRate.toStringAsFixed(2)} (synced to mobile & web)',
+                          style: const TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => _editUsdToGhsRate(currentFxRate),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      minimumSize: const Size(64, 30),
+                    ),
+                    child: const Text('Edit Rate', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
 
           rulesAsync.when(
             data: (rules) {

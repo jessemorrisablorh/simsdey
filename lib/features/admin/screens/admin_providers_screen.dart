@@ -325,6 +325,8 @@ class AdminProvidersScreen extends ConsumerWidget {
     final igCtrl = TextEditingController(text: currentLinks['instagram'] ?? '');
     final fbCtrl = TextEditingController(text: currentLinks['facebook'] ?? '');
     final xCtrl = TextEditingController(text: currentLinks['x'] ?? '');
+    final ttCtrl = TextEditingController(text: currentLinks['tiktok'] ?? '');
+    final tgCtrl = TextEditingController(text: currentLinks['telegram'] ?? '');
 
     showDialog(
       context: context,
@@ -377,6 +379,26 @@ class AdminProvidersScreen extends ConsumerWidget {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: ttCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'TikTok URL',
+                    hintText: 'https://tiktok.com/@simsdey',
+                    prefixIcon: const Icon(Icons.music_note_rounded, size: 20),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: tgCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Telegram URL',
+                    hintText: 'https://t.me/simsdey',
+                    prefixIcon: const Icon(Icons.send_rounded, size: 20),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
               ],
             ),
           ),
@@ -395,6 +417,8 @@ class AdminProvidersScreen extends ConsumerWidget {
                   instagram: igCtrl.text.trim(),
                   facebook: fbCtrl.text.trim(),
                   x: xCtrl.text.trim(),
+                  tiktok: ttCtrl.text.trim(),
+                  telegram: tgCtrl.text.trim(),
                 );
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (context.mounted) {
@@ -519,7 +543,7 @@ class AdminProvidersScreen extends ConsumerWidget {
                   ),
                   SizedBox(height: 2),
                   Text(
-                    'Configure Instagram, Facebook, and X destination URLs',
+                    'Configure Instagram, Facebook, X, TikTok, and Telegram URLs',
                     style: TextStyle(fontSize: 12, color: AppColors.lightTextSecondary),
                   ),
                 ],
@@ -696,7 +720,7 @@ class AdminProvidersScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Configure carrier gateways directly. Add your Twilio Account SID and Auth Token to launch live virtual phone numbers, SMS, and calls.',
+            'Configure carrier gateways directly. Add your Telnyx API Key to launch live virtual phone numbers, SMS, and calls.',
             style: TextStyle(fontSize: 13, color: AppColors.lightTextSecondary),
           ),
           const SizedBox(height: 24),
@@ -722,7 +746,7 @@ class AdminProvidersScreen extends ConsumerWidget {
                 separatorBuilder: (_, index) => const SizedBox(height: 14),
                 itemBuilder: (context, index) {
                   final prov = providers[index];
-                  final isTwilio = prov.providerName == 'twilio' || prov.providerName == 'telnyx';
+                  final isTelnyx = prov.providerName == 'telnyx';
                   final hasKeys = prov.apiKey.isNotEmpty;
 
                   return Card(
@@ -752,14 +776,14 @@ class AdminProvidersScreen extends ConsumerWidget {
                                 Container(
                                   padding: const EdgeInsets.all(8),
                                   decoration: BoxDecoration(
-                                    color: isTwilio
+                                    color: isTelnyx
                                         ? AppColors.primary.withAlpha(25)
                                         : AppColors.secondary.withAlpha(25),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: Icon(
-                                    isTwilio ? Icons.phone_in_talk : Icons.hub_outlined,
-                                    color: isTwilio ? AppColors.primary : AppColors.secondary,
+                                    isTelnyx ? Icons.phone_in_talk : Icons.hub_outlined,
+                                    color: isTelnyx ? AppColors.primary : AppColors.secondary,
                                     size: 20,
                                   ),
                                 ),
@@ -903,8 +927,8 @@ class AdminProvidersScreen extends ConsumerWidget {
                                 ],
                                 ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: isTwilio && prov.isDefault ? AppColors.primary : null,
-                                    foregroundColor: isTwilio && prov.isDefault ? AppColors.onPrimary : null,
+                                    backgroundColor: isTelnyx && prov.isDefault ? AppColors.primary : null,
+                                    foregroundColor: isTelnyx && prov.isDefault ? AppColors.onPrimary : null,
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                   ),

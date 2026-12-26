@@ -8,319 +8,251 @@
 import { 
   collection, 
   doc, 
+  getDoc,
   serverTimestamp, 
   runTransaction,
-  setDoc 
+  setDoc,
+  updateDoc
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { getActiveProviderConfig } from './providerConfigService';
+import { calculateSmsRetailPrice } from '../data/catalogConstants';
+import {
+  convertUsdToGhs,
+  ensureWalletInitialized,
+  getUsdToGhsRate,
+  verifyPaystackTransactionStrict,
+} from './paystackService';
+import {
+  MIN_REFERRAL_ORDER_USD,
+  consumeReferralBonusCredit,
+  rewardReferrerOnPurchase,
+} from './referralService';
+import { trackPurchase } from './analyticsService';
 
-/**
- * Exact Fallback eSIM Plans matching Flutter telecom_service.dart
- */
-export const EXACT_APP_ESIM_PLANS = {
-  US: [
-    {
-      id: 'esim-us-1gb',
-      name: 'USA Explorer - 1GB',
-      countryCode: 'US',
-      countryName: 'United States',
-      region: 'North America',
-      dataAllowanceMb: 1024,
-      validityDays: 7,
-      networkCoverage: '4G LTE / 5G Ultra',
-      supportedNetworks: ['AT&T', 'T-Mobile'],
-      price: 5.00,
-      providerCost: 2.20,
-      provider: 'esim_go',
-    },
-    {
-      id: 'esim-us-5gb',
-      name: 'USA Unlimited Comfort - 5GB',
-      countryCode: 'US',
-      countryName: 'United States',
-      region: 'North America',
-      dataAllowanceMb: 5120,
-      validityDays: 30,
-      networkCoverage: '4G LTE / 5G Ultra',
-      supportedNetworks: ['AT&T', 'T-Mobile', 'Verizon'],
-      price: 15.00,
-      providerCost: 7.50,
-      provider: 'esim_go',
-      bestValue: true,
-    },
-    {
-      id: 'esim-us-10gb',
-      name: 'USA High Roller - 10GB',
-      countryCode: 'US',
-      countryName: 'United States',
-      region: 'North America',
-      dataAllowanceMb: 10240,
-      validityDays: 30,
-      networkCoverage: '4G LTE / 5G Ultra',
-      supportedNetworks: ['AT&T', 'T-Mobile', 'Verizon'],
-      price: 25.00,
-      providerCost: 12.00,
-      provider: 'esim_go',
-    },
-  ],
-  GB: [
-    {
-      id: 'esim-uk-3gb',
-      name: 'UK Traveler - 3GB',
-      countryCode: 'GB',
-      countryName: 'United Kingdom',
-      region: 'Europe',
-      dataAllowanceMb: 3072,
-      validityDays: 14,
-      networkCoverage: '5G Nationwide',
-      supportedNetworks: ['EE', 'Vodafone', 'O2'],
-      price: 9.50,
-      providerCost: 4.00,
-      provider: 'esim_go',
-    },
-    {
-      id: 'esim-uk-10gb',
-      name: 'UK Unlimited Pro - 10GB',
-      countryCode: 'GB',
-      countryName: 'United Kingdom',
-      region: 'Europe',
-      dataAllowanceMb: 10240,
-      validityDays: 30,
-      networkCoverage: '5G Nationwide',
-      supportedNetworks: ['EE', 'Vodafone', 'O2'],
-      price: 22.00,
-      providerCost: 9.80,
-      provider: 'esim_go',
-      bestValue: true,
-    },
-  ],
-  DE: [
-    {
-      id: 'esim-de-5gb',
-      name: 'Germany FastPass - 5GB',
-      countryCode: 'DE',
-      countryName: 'Germany',
-      region: 'Europe',
-      dataAllowanceMb: 5120,
-      validityDays: 30,
-      networkCoverage: 'LTE / 5G High-Speed',
-      supportedNetworks: ['Telekom', 'Vodafone DE'],
-      price: 14.00,
-      providerCost: 6.50,
-      provider: 'esim_go',
-      bestValue: true,
-    },
-  ],
-  EU: [
-    {
-      id: 'esim-eu-10gb',
-      name: 'EuroConnect 34 Countries - 10GB',
-      countryCode: 'EU',
-      countryName: 'Europe (34 Countries)',
-      region: 'Europe',
-      dataAllowanceMb: 10240,
-      validityDays: 30,
-      networkCoverage: '4G/5G Across 34 European Countries',
-      supportedNetworks: ['Telekom', 'Orange', 'Vodafone', 'Movistar'],
-      price: 28.00,
-      providerCost: 14.50,
-      provider: 'esim_go',
-      bestValue: true,
-    },
-  ],
-  GLOBAL: [
-    {
-      id: 'esim-global-5gb',
-      name: 'Global Nomad - 5GB (120+ Countries)',
-      countryCode: 'GL',
-      countryName: 'Global (120+ Countries)',
-      region: 'Global',
-      dataAllowanceMb: 5120,
-      validityDays: 60,
-      networkCoverage: 'Tier 1 Global Multi-Carrier',
-      supportedNetworks: ['AT&T', 'Vodafone', 'Docomo', 'Telstra', 'Singtel'],
-      price: 38.00,
-      providerCost: 20.00,
-      provider: 'esim_go',
-      bestValue: true,
-    },
-  ],
-};
-
-export function getInternationalStandardPlans(countryCode, countryName = countryCode) {
-  const code = (countryCode || 'INT').toUpperCase();
-  const cName = countryName || code;
-  return [
-    {
-      id: `esim-${code.toLowerCase()}-1gb`,
-      name: `${cName} Explorer - 1GB`,
-      countryCode: code,
-      countryName: cName,
-      region: 'International',
-      dataAllowanceMb: 1024,
-      validityDays: 7,
-      networkCoverage: '4G LTE / 5G High Speed',
-      supportedNetworks: ['Tier-1 Local Operator'],
-      price: 4.50,
-      providerCost: 2.00,
-      provider: 'esim_access',
-    },
-    {
-      id: `esim-${code.toLowerCase()}-3gb`,
-      name: `${cName} Standard - 3GB`,
-      countryCode: code,
-      countryName: cName,
-      region: 'International',
-      dataAllowanceMb: 3072,
-      validityDays: 15,
-      networkCoverage: '4G LTE / 5G High Speed',
-      supportedNetworks: ['Tier-1 Local Operator'],
-      price: 9.00,
-      providerCost: 4.50,
-      provider: 'esim_access',
-      bestValue: true,
-    },
-    {
-      id: `esim-${code.toLowerCase()}-5gb`,
-      name: `${cName} Comfort - 5GB`,
-      countryCode: code,
-      countryName: cName,
-      region: 'International',
-      dataAllowanceMb: 5120,
-      validityDays: 30,
-      networkCoverage: '4G LTE / 5G High Speed',
-      supportedNetworks: ['Tier-1 Local Operator'],
-      price: 14.00,
-      providerCost: 7.00,
-      provider: 'esim_access',
-    },
-    {
-      id: `esim-${code.toLowerCase()}-10gb`,
-      name: `${cName} Pro Traveler - 10GB`,
-      countryCode: code,
-      countryName: cName,
-      region: 'International',
-      dataAllowanceMb: 10240,
-      validityDays: 30,
-      networkCoverage: '4G LTE / 5G High Speed',
-      supportedNetworks: ['Tier-1 Local Operator'],
-      price: 24.00,
-      providerCost: 12.00,
-      provider: 'esim_access',
-    },
-  ];
+function getViteEnv(key) {
+  return (typeof import.meta !== 'undefined' && import.meta.env?.[key]) || '';
 }
 
+function isConfiguredKey(key) {
+  const clean = (key || '').trim();
+  return (
+    Boolean(clean) &&
+    !clean.includes('placeholder') &&
+    !clean.includes('test_api_key')
+  );
+}
+
+async function withFirebaseAuthHeaders(headers = {}) {
+  const merged = { ...headers };
+  try {
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken();
+      if (token) merged['X-Firebase-Auth'] = token;
+    }
+  } catch (_) {}
+  return merged;
+}
 // In-memory cache for live eSIM plans to prevent redundant carrier API queries
 const _esimPlansCache = new Map();
 
+export function clearEsimPlansCache() {
+  _esimPlansCache.clear();
+}
+
 /**
- * Fetch eSIM plans from live eSIM Access carrier API
- * Mirrors exact logic from lib/core/services/telecom_service.dart (lines 849-989)
+ * Parse raw eSIM Access API package object into UI/Order plan format.
  */
-export async function fetchEsimPlansForCountry(countryCode, countryName) {
+function mapEsimAccessPackageToPlan(item, code, countryName) {
+  const pkgCode = (item.packageCode || item.slug || '').toString();
+  const name = (item.name || pkgCode).toString();
+  const locCode = (item.locationCode || code).toString().toUpperCase();
+  const volumeBytes = Number(item.volume) || 1073741824;
+  const volumeMb = Math.round(volumeBytes / (1024 * 1024));
+  const duration = Number(item.duration) || 30;
+
+  // eSIM Access stores price & retailPrice in 1/10,000 USD
+  const rawPrice = Number(item.price) || 20000.0;
+  const wholesale = Number(
+    (rawPrice >= 100 ? rawPrice / 10000.0 : rawPrice).toFixed(4)
+  );
+
+  const rawRetail = Number(item.retailPrice);
+  const convertedRetail = (rawRetail && rawRetail > 0)
+    ? (rawRetail >= 100 ? rawRetail / 10000.0 : rawRetail)
+    : (wholesale * 1.65 + 0.50);
+  const retail = Number(Math.max(4.50, wholesale * 1.65 + 0.50, convertedRetail).toFixed(2));
+
+  const carriers = [];
+  const netList = item.locationNetworkList;
+  if (Array.isArray(netList)) {
+    for (const loc of netList) {
+      const opList = loc?.operatorList;
+      if (Array.isArray(opList)) {
+        for (const op of opList) {
+          const opName = op?.operatorName;
+          const netType = op?.networkType || '5G';
+          if (opName && !carriers.includes(`${opName} (${netType})`)) {
+            carriers.push(`${opName} (${netType})`);
+          }
+        }
+      }
+    }
+  }
+  if (carriers.length === 0 && item.netWork) {
+    carriers.push(...item.netWork.split(',').map((s) => s.trim()));
+  }
+  if (carriers.length === 0) {
+    carriers.push('Tier-1 High-Speed Partner');
+  }
+
+  const locStr = (item.location || '').toString();
+  const locCount = locStr.split(',').filter(Boolean).length;
+  const isGlobal = locCode.startsWith('GL-') || name.toLowerCase().includes('global') || locCount >= 60 || code === 'GLOBAL';
+  const isMulti = !isGlobal && (locCode.includes('-') || locCount > 1 || code === 'EU');
+  const category = isGlobal ? 'global' : isMulti ? 'regional' : 'local';
+
+  return {
+    id: pkgCode,
+    name,
+    countryCode: code,
+    countryName: countryName || code,
+    region: isGlobal ? 'Global' : isMulti ? 'Regional' : 'International',
+    category,
+    dataAllowanceMb: volumeMb,
+    validityDays: duration,
+    networkCoverage: (item.speed || '4G LTE / 5G High-Speed').toString(),
+    supportedNetworks: carriers,
+    price: retail,
+    providerCost: wholesale,
+    provider: 'esim_access',
+    instructions: 'Scan the QR code or enter LPA details in Settings > Cellular > Add eSIM.',
+  };
+}
+
+/**
+ * Sync live eSIM Access catalog across countries into public Firestore `esim_products`
+ * so unauthenticated visitors also browse real carrier packages.
+ */
+export async function syncLiveEsimCatalogToFirestore() {
+  const esimConfig = getActiveProviderConfig('esim_access');
+  const accessCode = (esimConfig?.apiKey || esimConfig?.accessCode || esimConfig?.apiSecret || getViteEnv('VITE_ESIM_ACCESS_CODE') || '').trim();
+  if (!isConfiguredKey(accessCode)) {
+    throw new Error('Configure eSIM Access Code (RT-AccessCode) in Admin -> Providers first.');
+  }
+
+  const res = await fetch('/api/esimaccess/open/package/list', {
+    method: 'POST',
+    headers: {
+      'RT-AccessCode': accessCode,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ type: 'BASE' }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`eSIM Access HTTP ${res.status}. Ensure API key is valid and proxy is active.`);
+  }
+  const data = await res.json();
+  if (!data || data.success === false || !Array.isArray(data.obj?.packageList)) {
+    throw new Error(data?.errorMsg || data?.message || 'Unexpected eSIM Access catalog response.');
+  }
+
+  const grouped = {};
+  for (const item of data.obj.packageList) {
+    const rawLoc = String(item.locationCode || '').toUpperCase().trim();
+    const nameLower = String(item.name || '').toLowerCase();
+    const locStr = String(item.location || '').toUpperCase();
+
+    let bucketCode = rawLoc;
+    if (rawLoc === 'GL' || nameLower.includes('global') || locStr.split(',').length >= 30) {
+      bucketCode = 'GL';
+    } else if (rawLoc.includes('-') || locStr.includes(',') || rawLoc === 'EU') {
+      if (nameLower.includes('europe') || locStr.includes('DE,')) {
+        bucketCode = 'EU';
+      } else {
+        continue;
+      }
+    }
+
+    if (!bucketCode || bucketCode.length > 6) continue;
+    const plan = mapEsimAccessPackageToPlan(item, bucketCode === 'GL' ? 'GLOBAL' : bucketCode, bucketCode);
+    if (!grouped[bucketCode]) grouped[bucketCode] = {};
+    const dedupeKey = `${plan.dataAllowanceMb}_${plan.validityDays}`;
+    if (!grouped[bucketCode][dedupeKey] || plan.price < grouped[bucketCode][dedupeKey].price) {
+      grouped[bucketCode][dedupeKey] = plan;
+    }
+  }
+
+  const entries = Object.entries(grouped);
+  await Promise.all(entries.map(([bucketCode, mapObj]) => {
+    const sorted = Object.values(mapObj).sort((a, b) => a.dataAllowanceMb - b.dataAllowanceMb);
+    return setDoc(doc(db, 'esim_products', `country_${bucketCode}`), {
+      countryCode: bucketCode,
+      plans: sorted,
+      provider: 'esim_access',
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+  }));
+
+  clearEsimPlansCache();
+  return { countryCount: entries.length, totalRaw: data.obj.packageList.length };
+}
+
+/**
+ * Fetch eSIM plans with source diagnostics (`live_api`, `cloud_catalog`, or `fallback`).
+ */
+export async function fetchEsimPlansWithSource(countryCode, countryName) {
   const code = (countryCode || 'US').toUpperCase();
-  const cacheKey = code === 'GLOBAL' ? 'GL' : code;
+  const isMultiRegionCode = code === 'GLOBAL' || code === 'EU';
+  const cacheKey = code === 'GLOBAL' ? 'GLOBAL' : code;
 
   if (_esimPlansCache.has(cacheKey) && _esimPlansCache.get(cacheKey)?.length > 0) {
-    return _esimPlansCache.get(cacheKey);
+    return { plans: _esimPlansCache.get(cacheKey), source: 'live_api', diagnostic: '' };
   }
 
   const esimConfig = getActiveProviderConfig('esim_access');
-  const accessCode = esimConfig?.apiKey || process.env.REACT_APP_ESIM_ACCESS_CODE || '';
+  const accessCode = (esimConfig?.apiKey || esimConfig?.accessCode || esimConfig?.apiSecret || getViteEnv('VITE_ESIM_ACCESS_CODE') || '').trim();
 
+  let diagnostic = '';
+
+  // Query live eSIM Access API directly on startup (proxy injects server key for guests)
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000); // 20s timeout for large catalogs
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    const requestPayload = isMultiRegionCode
+      ? { locationCode: '!RG', type: 'BASE' }
+      : { locationCode: code, type: 'BASE' };
+
+    const headers = { 'Content-Type': 'application/json' };
+    if (isConfiguredKey(accessCode)) {
+      headers['RT-AccessCode'] = accessCode;
+    }
+
     const res = await fetch('/api/esimaccess/open/package/list', {
       method: 'POST',
-      headers: {
-        'RT-AccessCode': accessCode,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        locationCode: cacheKey,
-        type: 'BASE',
-      }),
+      headers,
+      body: JSON.stringify(requestPayload),
       signal: controller.signal,
     });
     clearTimeout(timeout);
 
     if (res.ok) {
       const data = await res.json();
-      if (data && data.success !== false && data.obj?.packageList?.length > 0) {
-        const livePlans = data.obj.packageList.map((item) => {
-          const pkgCode = (item.packageCode || item.slug || '').toString();
-          const name = (item.name || pkgCode).toString();
-          const locCode = (item.locationCode || code).toString().toUpperCase();
-          const volumeBytes = Number(item.volume) || 1073741824;
-          const volumeMb = Math.round(volumeBytes / (1024 * 1024));
-          const duration = Number(item.duration) || 30;
-
-          // Price in eSIM Access is in 1/10,000 USD (exact math from telecom_service.dart lines 871-885)
-          const rawPrice = Number(item.price) || 20000.0;
-          const wholesale = Number(
-            (rawPrice > 1000 ? rawPrice / 10000.0 : rawPrice > 50 ? rawPrice / 100.0 : rawPrice).toFixed(2)
-          );
-
-          const rawRetail = Number(item.retailPrice);
-          const retail = Number(
-            (rawRetail && rawRetail > 0
-              ? rawRetail > 1000 ? rawRetail / 10000.0 : rawRetail / 100.0
-              : wholesale * 1.35
-            ).toFixed(2)
-          );
-
-          // Extract real carrier networks (exact match to telecom_service.dart lines 887-909)
-          const carriers = [];
-          const netList = item.locationNetworkList;
-          if (Array.isArray(netList)) {
-            for (const loc of netList) {
-              const opList = loc?.operatorList;
-              if (Array.isArray(opList)) {
-                for (const op of opList) {
-                  const opName = op?.operatorName;
-                  const netType = op?.networkType || '5G';
-                  if (opName && !carriers.includes(`${opName} (${netType})`)) {
-                    carriers.push(`${opName} (${netType})`);
-                  }
-                }
+      if (data && data.success !== false && Array.isArray(data.obj?.packageList) && data.obj.packageList.length > 0) {
+        const filteredRaw = isMultiRegionCode
+          ? data.obj.packageList.filter((item) => {
+              const name = String(item.name || '').toLowerCase();
+              const locCode = String(item.locationCode || '').toUpperCase();
+              const locCount = String(item.location || '').split(',').filter(Boolean).length;
+              if (code === 'EU') {
+                return locCode.startsWith('EU-') || name.includes('europe');
               }
-            }
-          }
-          if (carriers.length === 0 && item.netWork) {
-            carriers.push(...item.netWork.split(',').map((s) => s.trim()));
-          }
-          if (carriers.length === 0) {
-            carriers.push('Tier-1 High-Speed Partner');
-          }
+              return locCode.startsWith('GL-') || name.includes('global') || locCount >= 60;
+            })
+          : data.obj.packageList;
 
-          // Category classification
-          const locStr = (item.location || '').toString();
-          const isMulti = locCode.includes('-') || locStr.includes(',');
-          const isGlobal = locCode === 'GL' || name.toLowerCase().includes('global');
-          const category = isGlobal ? 'global' : isMulti ? 'regional' : 'local';
-
-          return {
-            id: pkgCode,
-            name,
-            countryCode: code,
-            countryName: countryName || code,
-            region: isGlobal ? 'Global' : isMulti ? 'Regional' : 'International',
-            category,
-            dataAllowanceMb: volumeMb,
-            validityDays: duration,
-            networkCoverage: (item.speed || '4G LTE / 5G High-Speed').toString(),
-            supportedNetworks: carriers,
-            price: retail,
-            providerCost: wholesale,
-            provider: 'esim_access',
-            instructions: 'Scan the QR code or enter LPA details in Settings > Cellular > Add eSIM.',
-          };
-        });
-
-        // Deduplicate per dataAllowanceMb and validityDays, keeping lowest price (telecom_service.dart line 960)
+        const livePlans = filteredRaw.map((item) => mapEsimAccessPackageToPlan(item, code, countryName));
         const uniquePlans = {};
         for (const plan of livePlans) {
           const key = `${plan.dataAllowanceMb}_${plan.validityDays}`;
@@ -332,30 +264,238 @@ export async function fetchEsimPlansForCountry(countryCode, countryName) {
         const sorted = Object.values(uniquePlans).sort((a, b) => a.dataAllowanceMb - b.dataAllowanceMb);
         if (sorted.length > 0) {
           _esimPlansCache.set(cacheKey, sorted);
-          return sorted;
+          return { plans: sorted, source: 'live_api', diagnostic: '' };
         }
+        diagnostic = `No active carrier packages returned for ${countryName || code}.`;
+      } else {
+        diagnostic = data?.errorMsg || data?.message || 'Carrier returned no packages.';
       }
+    } else {
+      diagnostic = `Carrier API returned HTTP ${res.status}.`;
     }
   } catch (err) {
     console.error(`[eSIM Access] Error fetching plans for ${code}:`, err);
+    diagnostic = `Unable to reach carrier API (${err.message}).`;
   }
 
-  // Exact mobile app behavior: If accessCode is configured, do NOT fall back to mock data
-  // Return empty list so UI displays proper empty state (lib/core/services/telecom_service.dart line 988)
-  return [];
+  // Fallback to Firestore synced catalog if live carrier API timed out
+  try {
+    const fsDocId = code === 'GLOBAL' ? 'country_GL' : `country_${code}`;
+    const snap = await getDoc(doc(db, 'esim_products', fsDocId));
+    if (snap.exists() && Array.isArray(snap.data()?.plans) && snap.data().plans.length > 0) {
+      const syncedPlans = snap.data().plans;
+      _esimPlansCache.set(cacheKey, syncedPlans);
+      return { plans: syncedPlans, source: 'cloud_catalog', diagnostic: '' };
+    }
+  } catch (_) {}
+
+  return { plans: [], source: 'error', diagnostic };
+}
+
+/**
+ * Fetch eSIM plans from live eSIM Access carrier API (zero fallback).
+ */
+export async function fetchEsimPlansForCountry(countryCode, countryName) {
+  const { plans } = await fetchEsimPlansWithSource(countryCode, countryName);
+  return plans;
+}
+
+async function autoCreditPaystackFailureToWallet({
+  userId,
+  safeTxId,
+  paystackReference,
+  verifiedPayment,
+  fallbackUsd,
+  itemLabel,
+  reason,
+}) {
+  const computedUsd = verifiedPayment?.ghsPaid
+    ? Number((verifiedPayment.ghsPaid / getUsdToGhsRate()).toFixed(2))
+    : Number(fallbackUsd || 0);
+  const creditUsd = Math.max(0.01, Number((computedUsd > 0 ? computedUsd : fallbackUsd || 0).toFixed(2)));
+  const ghsText = Number(verifiedPayment?.ghsPaid || convertUsdToGhs(creditUsd)).toFixed(2);
+
+  try {
+    await ensureWalletInitialized(userId);
+    await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', safeTxId);
+      const txSnap = await transaction.get(txRef);
+      if (txSnap.exists()) return;
+
+      const walletRef = doc(db, 'wallets', userId);
+      const walletSnap = await transaction.get(walletRef);
+      if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+        throw new Error('Wallet is frozen.');
+      }
+      const current = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
+
+      transaction.set(walletRef, {
+        userId,
+        balance: Number((current + creditUsd).toFixed(2)),
+        currency: 'USD',
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+
+      transaction.set(txRef, {
+        id: safeTxId,
+        userId,
+        type: 'deposit',
+        amount: creditUsd,
+        description: `Auto-Credit (Carrier Unavailable): ${itemLabel} • GH₵ ${ghsText} • Ref ${paystackReference}`,
+        status: 'completed',
+        referenceId: paystackReference,
+        createdAt: serverTimestamp(),
+      });
+    });
+
+    try {
+      const notifRef = doc(collection(db, 'notifications'));
+      await setDoc(notifRef, {
+        userId,
+        title: 'Payment Protected & Credited to Wallet',
+        body: `$${creditUsd.toFixed(2)} USD (GH₵ ${ghsText}) from Paystack ref ${paystackReference} was credited to your Simsdey Wallet because ${itemLabel} could not be provisioned (${reason}).`,
+        type: 'wallet',
+        createdAt: serverTimestamp(),
+        actionRoute: '/wallet',
+      });
+    } catch (_) {}
+
+    const err = new Error(
+      `Carrier could not fulfill right now (${reason}), so $${creditUsd.toFixed(2)} USD (GH₵ ${ghsText}) has been automatically credited to your Simsdey Wallet (Ref: ${paystackReference}). You can reuse it immediately with no extra payment.`
+    );
+    err.autoRefundedToWallet = true;
+    err.creditedUsd = creditUsd;
+    return err;
+  } catch (walletErr) {
+    console.error('[Paystack Auto-Credit Failure]', walletErr);
+    return new Error(
+      `${reason}. Your Paystack payment (Ref: ${paystackReference}) was verified — please contact Support with this reference for instant wallet credit.`
+    );
+  }
+}
+
+export async function precheckEsimPurchase(plan) {
+  const esimConfig = getActiveProviderConfig('esim_access');
+  const accessCode = (esimConfig?.apiKey || esimConfig?.accessCode || esimConfig?.apiSecret || getViteEnv('VITE_ESIM_ACCESS_CODE') || '').trim();
+  const baseHeaders = { 'Content-Type': 'application/json' };
+  if (isConfiguredKey(accessCode)) {
+    baseHeaders['RT-AccessCode'] = accessCode;
+  }
+  const headers = await withFirebaseAuthHeaders(baseHeaders);
+  const res = await fetch('/api/esimaccess/open/balance/query', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.success === false || !data?.obj) {
+    throw new Error('Unable to verify live eSIM carrier availability right now. Please try again shortly.');
+  }
+  const rawBal = Number(data.obj.balance || 0);
+  const balanceUsd = Number((rawBal / 10000.0).toFixed(2));
+  const needed = Number(plan?.providerCost || 0.50);
+  if (balanceUsd < needed) {
+    throw new Error('eSIM inventory credits are currently recharging. Please try again shortly or contact support.');
+  }
+  return balanceUsd;
+}
+
+async function provisionLiveEsim(plan, userId) {
+  const esimConfig = getActiveProviderConfig('esim_access');
+  const accessCode = (esimConfig?.apiKey || esimConfig?.accessCode || esimConfig?.apiSecret || getViteEnv('VITE_ESIM_ACCESS_CODE') || '').trim();
+
+  const baseHeaders = { 'Content-Type': 'application/json' };
+  if (isConfiguredKey(accessCode)) {
+    baseHeaders['RT-AccessCode'] = accessCode;
+  }
+  const headers = await withFirebaseAuthHeaders(baseHeaders);
+
+  const res = await fetch('/api/esimaccess/open/esim/order', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      transactionId: `tx_sim_${Date.now()}_${userId.substring(0, 6)}`,
+      validateOnly: false,
+      packageInfoList: [
+        {
+          packageCode: plan.id,
+          count: 1,
+          price: Math.round((Number(plan.providerCost || plan.price * 0.5) || 2.0) * 10000),
+        },
+      ],
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data?.success === false || !data?.obj) {
+    throw new Error(data?.errorMsg || data?.message || 'eSIM carrier provisioning failed. No charge applied.');
+  }
+  const obj = data.obj;
+  let esim = Array.isArray(obj.esimList) && obj.esimList.length > 0 ? obj.esimList[0] : obj;
+  let activationCode = String(esim?.ac || esim?.qrCodeUrl || '');
+
+  // eSIM Access often returns orderNo synchronously and finishes allocating LPA profile 1-8s later
+  if (!activationCode && obj.orderNo) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        const qRes = await fetch('/api/esimaccess/open/esim/query', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            orderNo: obj.orderNo,
+            pager: { pageNum: 1, pageSize: 10 },
+          }),
+        });
+        if (qRes.ok) {
+          const qData = await qRes.json().catch(() => ({}));
+          const qList = qData?.obj?.esimList;
+          if (Array.isArray(qList) && qList.length > 0) {
+            esim = qList[0];
+            activationCode = String(esim?.ac || esim?.qrCodeUrl || '');
+            if (activationCode) break;
+          }
+        }
+      } catch (_) {}
+    }
+  }
+
+  const iccid = String(esim?.iccid || '');
+  const lpaParts = activationCode.split('$');
+  const smdpAddress = String(esim?.smdpAddress || (lpaParts.length >= 2 && lpaParts[1] ? lpaParts[1] : 'smdp.plus'));
+  if (!activationCode) {
+    throw new Error(`Carrier order ${obj.orderNo || ''} is still allocating. Please contact Support with your payment reference.`);
+  }
+  return { iccid, smdpAddress, activationCode };
 }
 
 /**
  * Purchase eSIM Order and record to Firestore
  */
-export async function purchaseEsimOrder({ userId, userEmail, plan, paymentMethod = 'wallet' }) {
+export async function purchaseEsimOrder({
+  userId,
+  userEmail,
+  plan,
+  paymentMethod = 'wallet',
+  discountUsd = 0,
+}) {
   if (!userId) throw new Error('Authentication required.');
 
-  const rand = Math.floor(100000 + Math.random() * 900000);
-  const iccid = `890141032${Math.floor(100000000 + Math.random() * 900000000)}`;
-  const smdpAddress = 'smdp.plus';
-  const matchingId = `ESA-${plan.countryCode}-${rand}`;
-  const activationCode = `LPA:1$${smdpAddress}$${matchingId}`;
+  const grossPriceUsd = Number(plan.price || 0);
+  const eligibleDiscountUsd = grossPriceUsd >= MIN_REFERRAL_ORDER_USD ? Number(discountUsd || 0) : 0;
+  const appliedDiscountUsd = Math.max(0, Math.min(eligibleDiscountUsd, grossPriceUsd));
+  const netPayableUsd = Math.max(0, Number((grossPriceUsd - appliedDiscountUsd).toFixed(2)));
+
+  // Pre-verify wallet is unfrozen and has sufficient funds before calling carrier API
+  const walletPreSnap = await getDoc(doc(db, 'wallets', userId));
+  if (walletPreSnap.exists() && walletPreSnap.data()?.isFrozen === true) {
+    throw new Error('Your wallet is currently frozen. Please contact support.');
+  }
+  const preBalance = walletPreSnap.exists() ? Number(walletPreSnap.data().balance || 0) : 0;
+  if (netPayableUsd > 0 && preBalance < netPayableUsd) {
+    throw new Error(`Insufficient wallet balance ($${preBalance.toFixed(2)}). Please top up.`);
+  }
+
+  const { iccid, smdpAddress, activationCode } = await provisionLiveEsim(plan, userId);
 
   const orderData = {
     userId,
@@ -367,7 +507,10 @@ export async function purchaseEsimOrder({ userId, userEmail, plan, paymentMethod
     dataAllowanceMb: plan.dataAllowanceMb || 1024,
     dataUsedMb: 0,
     validityDays: plan.validityDays || 30,
-    price: plan.price,
+    price: grossPriceUsd,
+    providerCost: Number(plan.providerCost || grossPriceUsd * 0.5),
+    netPaidUsd: netPayableUsd,
+    referralDiscountUsd: appliedDiscountUsd,
     provider: plan.provider || 'esim_access',
     status: 'active',
     iccid,
@@ -379,27 +522,34 @@ export async function purchaseEsimOrder({ userId, userEmail, plan, paymentMethod
     paymentMethod,
   };
 
-  // Atomically deduct wallet and record transaction in Firestore
+  // Atomically deduct net payable wallet balance and record transaction in Firestore
   await runTransaction(db, async (transaction) => {
     const walletRef = doc(db, 'wallets', userId);
     const walletSnap = await transaction.get(walletRef);
-    const currentBalance = walletSnap.exists() ? (walletSnap.data().balance || 0) : 0;
+    if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+      throw new Error('Your wallet is currently frozen. Please contact support.');
+    }
+    const currentBalance = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
 
-    if (currentBalance < plan.price) {
+    if (netPayableUsd > 0 && currentBalance < netPayableUsd) {
       throw new Error(`Insufficient wallet balance ($${currentBalance.toFixed(2)}). Please top up.`);
     }
 
-    transaction.set(walletRef, {
-      balance: currentBalance - plan.price,
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
+    if (netPayableUsd > 0) {
+      transaction.set(walletRef, {
+        balance: Number((currentBalance - netPayableUsd).toFixed(2)),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    }
 
     const txRef = doc(collection(db, 'transactions'));
     transaction.set(txRef, {
       userId,
       type: 'esimPurchase',
-      amount: plan.price,
-      description: `eSIM: ${plan.name} (${plan.countryName})`,
+      amount: netPayableUsd,
+      description: appliedDiscountUsd > 0
+        ? `eSIM: ${plan.name} (${plan.countryName}) • $${appliedDiscountUsd.toFixed(2)} Referral Bonus applied`
+        : `eSIM: ${plan.name} (${plan.countryName})`,
       status: 'completed',
       referenceId: plan.id,
       createdAt: serverTimestamp(),
@@ -409,12 +559,30 @@ export async function purchaseEsimOrder({ userId, userEmail, plan, paymentMethod
     transaction.set(orderRef, orderData);
   });
 
+  if (appliedDiscountUsd > 0) {
+    await consumeReferralBonusCredit(userId, appliedDiscountUsd);
+  }
+  await rewardReferrerOnPurchase({
+    refereeUserId: userId,
+    purchaseAmountUsd: netPayableUsd,
+    originalOrderUsd: grossPriceUsd,
+  });
+
+  trackPurchase({
+    transactionId: iccid || plan.id,
+    value: netPayableUsd,
+    itemId: plan.id,
+    itemName: `${plan.name} (${plan.countryName})`,
+    itemCategory: 'esim',
+    paymentMethod: 'wallet',
+  });
+
   return { ...orderData, activationCode, iccid };
 }
 
 /**
  * Purchase eSIM Order via Paystack Gateway and record to Firestore
- * Matches Flutter lib/features/esim/providers/esim_provider.dart -> purchaseEsimWithPaystack (lines 140-204)
+ * Strictly verifies Paystack transaction and prevents reference replay attacks.
  */
 export async function purchaseEsimWithPaystackOrder({
   userId,
@@ -423,14 +591,41 @@ export async function purchaseEsimWithPaystackOrder({
   paystackReference,
   amountInGhs,
   channel = 'card/momo',
+  discountUsd = 0,
 }) {
   if (!userId) throw new Error('Authentication required.');
+  if (!paystackReference) throw new Error('Missing Paystack payment reference.');
 
-  const rand = Math.floor(100000 + Math.random() * 900000);
-  const iccid = `890141032${Math.floor(100000000 + Math.random() * 900000000)}`;
-  const smdpAddress = 'smdp.plus';
-  const matchingId = `ESA-${plan.countryCode}-${rand}`;
-  const activationCode = `LPA:1$${smdpAddress}$${matchingId}`;
+  const grossPriceUsd = Number(plan.price || 0);
+  const eligibleDiscountUsd = grossPriceUsd >= MIN_REFERRAL_ORDER_USD ? Number(discountUsd || 0) : 0;
+  const appliedDiscountUsd = Math.max(0, Math.min(eligibleDiscountUsd, grossPriceUsd));
+  const netPayableUsd = Math.max(0, Number((grossPriceUsd - appliedDiscountUsd).toFixed(2)));
+  const expectedGhs = convertUsdToGhs(netPayableUsd);
+
+  // Strict Paystack API verification (fails closed)
+  const verified = await verifyPaystackTransactionStrict(paystackReference, expectedGhs);
+  const safeTxId = `tx_pstk_${String(paystackReference).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  const existingTx = await getDoc(doc(db, 'transactions', safeTxId));
+  if (existingTx.exists()) {
+    throw new Error('This Paystack payment reference has already been fulfilled.');
+  }
+
+  let provisioned;
+  try {
+    provisioned = await provisionLiveEsim(plan, userId);
+  } catch (carrierErr) {
+    throw await autoCreditPaystackFailureToWallet({
+      userId,
+      safeTxId,
+      paystackReference,
+      verifiedPayment: verified,
+      fallbackUsd: netPayableUsd,
+      itemLabel: `eSIM (${plan.name})`,
+      reason: carrierErr?.message || 'eSIM provisioning unavailable',
+    });
+  }
+  const { iccid, smdpAddress, activationCode } = provisioned;
+  const verifiedGhs = verified.ghsPaid || Number(amountInGhs) || expectedGhs;
 
   const orderData = {
     userId,
@@ -442,7 +637,10 @@ export async function purchaseEsimWithPaystackOrder({
     dataAllowanceMb: plan.dataAllowanceMb || 1024,
     dataUsedMb: 0,
     validityDays: plan.validityDays || 30,
-    price: plan.price,
+    price: grossPriceUsd,
+    providerCost: Number(plan.providerCost || grossPriceUsd * 0.5),
+    netPaidUsd: netPayableUsd,
+    referralDiscountUsd: appliedDiscountUsd,
     provider: plan.provider || 'esim_access',
     status: 'active',
     iccid,
@@ -453,50 +651,183 @@ export async function purchaseEsimWithPaystackOrder({
     expiresAt: new Date(Date.now() + (plan.validityDays || 30) * 86400 * 1000).toISOString(),
     paymentMethod: 'paystack',
     paystackReference,
-    amountInGhs: Number(amountInGhs) || 0,
+    amountInGhs: verifiedGhs,
   };
 
-  // 1. Save eSIM order
-  const orderRef = doc(collection(db, 'esim_orders'));
-  await setDoc(orderRef, orderData);
+  let createdOrderId = '';
+  await runTransaction(db, async (transaction) => {
+    const txRef = doc(db, 'transactions', safeTxId);
+    const txSnap = await transaction.get(txRef);
+    if (txSnap.exists()) {
+      throw new Error('This Paystack payment reference has already been fulfilled.');
+    }
 
-  // 2. Record transaction in Firestore with Paystack Reference & Cedis amount (matching Flutter line 174-184)
-  const txRef = doc(collection(db, 'transactions'));
-  await setDoc(txRef, {
-    userId,
-    type: 'esimPurchase',
-    amount: plan.price,
-    description: `eSIM: ${plan.name} (Paystack: GH₵ ${Number(amountInGhs).toFixed(2)} • ${channel})`,
-    status: 'completed',
-    referenceId: paystackReference,
-    createdAt: serverTimestamp(),
+    const orderRef = doc(collection(db, 'esim_orders'));
+    createdOrderId = orderRef.id;
+    transaction.set(orderRef, orderData);
+    transaction.set(txRef, {
+      id: safeTxId,
+      userId,
+      type: 'esimPurchase',
+      amount: netPayableUsd,
+      description: appliedDiscountUsd > 0
+        ? `eSIM: ${plan.name} (Paystack: GH₵ ${Number(verifiedGhs).toFixed(2)} • $${appliedDiscountUsd.toFixed(2)} Bonus • ${verified.channel || channel})`
+        : `eSIM: ${plan.name} (Paystack: GH₵ ${Number(verifiedGhs).toFixed(2)} • ${verified.channel || channel})`,
+      status: 'completed',
+      referenceId: paystackReference,
+      createdAt: serverTimestamp(),
+    });
   });
 
-  // 3. Add notification in Firestore
-  const notifRef = doc(collection(db, 'notifications'));
-  await setDoc(notifRef, {
-    userId,
-    title: 'eSIM Plan Activated',
-    body: `${plan.name} (${plan.countryName}) is active via Paystack payment.`,
-    type: 'esim',
-    createdAt: serverTimestamp(),
-    actionRoute: '/esim',
+  if (appliedDiscountUsd > 0) {
+    await consumeReferralBonusCredit(userId, appliedDiscountUsd);
+  }
+  await rewardReferrerOnPurchase({
+    refereeUserId: userId,
+    purchaseAmountUsd: netPayableUsd,
+    originalOrderUsd: grossPriceUsd,
   });
 
-  return { ...orderData, id: orderRef.id, activationCode, iccid };
+  try {
+    const notifRef = doc(collection(db, 'notifications'));
+    await setDoc(notifRef, {
+      userId,
+      title: 'eSIM Plan Activated',
+      body: `${plan.name} (${plan.countryName}) is active via Paystack payment.`,
+      type: 'esim',
+      createdAt: serverTimestamp(),
+      actionRoute: '/esim',
+    });
+  } catch (_) {}
+
+  trackPurchase({
+    transactionId: paystackReference || createdOrderId,
+    value: netPayableUsd,
+    itemId: plan.id,
+    itemName: `${plan.name} (${plan.countryName})`,
+    itemCategory: 'esim',
+    paymentMethod: 'paystack',
+  });
+
+  return { ...orderData, id: createdOrderId, activationCode, iccid };
 }
 
 /**
- * Fetch available phone numbers from Telnyx API
- * Mirrors exact logic from Flutter:
- * lib/core/services/telecom_service.dart lines 1640-1765 &
- * lib/features/numbers/models/phone_number_model.dart
- * Exact pricing: Monthly: $3.99, Weekly: $1.50, Daily: $0.35
+ * Fetch available phone numbers from Telnyx API (works for guests via server proxy)
+ * Profit-safe pricing accounting for Telnyx upfront_cost + monthly_cost:
+ * Monthly: $4.99+, Weekly: $3.50+, Daily: $2.75+
  */
+function isMaskedTelnyxNumber(rawNumber) {
+  const trimmed = String(rawNumber || '').trim();
+  return !trimmed || /[-*]/.test(trimmed) || !/^\+\d{7,}$/.test(trimmed);
+}
+
+function mapTelnyxAvailableNumbers(items = [], cCode, cName) {
+  const validItems = items.filter((item) => {
+    if (item.reservable === false) return false;
+    if (Array.isArray(item.regulatory_requirements) && item.regulatory_requirements.length > 0) {
+      return false;
+    }
+    if (isMaskedTelnyxNumber(item.phone_number)) return false;
+    return true;
+  });
+
+  if (validItems.length === 0 && items.some((item) => isMaskedTelnyxNumber(item?.phone_number))) {
+    throw new Error(
+      'Virtual number inventory is currently masked by the carrier. Complete Level 2 / account verification in Telnyx Mission Control to unlock purchasable numbers.'
+    );
+  }
+
+  return validItems
+    .map((item) => {
+      const rawNumber = item.phone_number || '';
+      const id = item.id || `tnx-${rawNumber.replace(/\D/g, '')}`;
+      const monthlyRaw = Number(item.cost_information?.monthly_cost || 1.00);
+      const upfrontRaw = Number(item.cost_information?.upfront_cost || 1.00);
+      const providerMonthlyCost = monthlyRaw > 0 ? monthlyRaw : 1.00;
+      const providerUpfrontCost = upfrontRaw >= 0 ? upfrontRaw : 1.00;
+      const providerFirstMonthCost = Number((providerUpfrontCost + providerMonthlyCost).toFixed(2));
+
+      const features = item.features || [];
+      const hasSms = features.some((f) => (typeof f === 'object' && f?.name === 'sms') || f === 'sms');
+      const hasVoice = features.some((f) => (typeof f === 'object' && f?.name === 'voice') || f === 'voice');
+
+      const capability = (hasSms && hasVoice)
+        ? 'smsAndVoice'
+        : hasSms
+        ? 'smsOnly'
+        : 'voiceOnly';
+
+      const rawType = (item.phone_number_type || '').toLowerCase();
+      const numberType = rawType === 'mobile' ? 'mobile' : rawType === 'toll_free' ? 'tollFree' : 'local';
+
+      const monthlyPrice = Number(Math.max(4.99, providerUpfrontCost + providerMonthlyCost * 2.2 + 1.50).toFixed(2));
+      const weeklyPrice = Number(Math.max(3.50, providerFirstMonthCost * 1.45 + 0.60, monthlyPrice * 0.60).toFixed(2));
+      const dailyPrice = Number(Math.max(2.75, providerFirstMonthCost * 1.25 + 0.25).toFixed(2));
+
+      return {
+        id,
+        phoneNumber: rawNumber,
+        countryCode: cCode,
+        countryName: cName,
+        numberType,
+        capability,
+        provider: 'telnyx',
+        monthlyPrice,
+        weeklyPrice,
+        dailyPrice,
+        costMonthlyUsd: monthlyPrice,
+        providerMonthlyCost,
+        providerFirstMonthCost,
+        supportsSms: hasSms,
+        supportsVoice: hasVoice,
+        requiresIdentityVerification: false,
+        capabilities: hasSms && hasVoice ? ['SMS', 'Voice'] : hasSms ? ['SMS'] : ['Voice'],
+      };
+    });
+}
+
+export async function syncLiveNumbersCatalogToFirestore() {
+  const telnyxConfig = getActiveProviderConfig('telnyx');
+  const apiKey = (telnyxConfig?.apiKey || getViteEnv('VITE_TELNYX_API_KEY') || '').trim();
+  if (!isConfiguredKey(apiKey)) return 0;
+
+  const countries = [
+    { code: 'US', name: 'United States' },
+    { code: 'CA', name: 'Canada' },
+  ];
+
+  const byCountry = {};
+  for (const c of countries) {
+    try {
+      const res = await fetch(`/api/telnyx/available_phone_numbers?filter[country_code]=${c.code}&filter[limit]=10`, {
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Accept': 'application/json',
+        },
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.data) && json.data.length > 0) {
+          byCountry[c.code] = mapTelnyxAvailableNumbers(json.data, c.code, c.name);
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (Object.keys(byCountry).length > 0) {
+    await setDoc(doc(db, 'system_settings', 'public_numbers_catalog'), {
+      byCountry,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+  }
+  return Object.keys(byCountry).length;
+}
+
 export async function fetchAvailableNumbersFromTelnyx(countryCode = 'US') {
   const cCode = (countryCode || 'US').toUpperCase();
   const telnyxConfig = getActiveProviderConfig('telnyx');
-  const apiKey = telnyxConfig?.apiKey;
+  const apiKey = (telnyxConfig?.apiKey || getViteEnv('VITE_TELNYX_API_KEY') || '').trim();
 
   const countryNames = {
     US: 'United States',
@@ -513,123 +844,81 @@ export async function fetchAvailableNumbersFromTelnyx(countryCode = 'US') {
 
   const cName = countryNames[cCode] || cCode;
 
-  // 1. Live Telnyx API Query if API key configured
-  if (apiKey && !apiKey.includes('placeholder') && !apiKey.includes('test_api_key')) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`/api/telnyx/available_phone_numbers?filter[country_code]=${cCode}&filter[limit]=10`, {
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Accept': 'application/json',
-        },
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-
-      if (res.ok) {
-        const json = await res.json();
-        if (json && json.data && json.data.length > 0) {
-          return json.data.map((item) => {
-            const rawNumber = item.phone_number || '';
-            const id = item.id || `tnx-${rawNumber.replace(/\D/g, '')}`;
-            const costVal = Number(item.cost_information?.monthly_cost || 0.85);
-            const providerMonthlyCost = costVal > 0 ? costVal : 0.85;
-
-            const features = item.features || [];
-            const hasSms = features.some((f) => (typeof f === 'object' && f?.name === 'sms') || f === 'sms');
-            const hasVoice = features.some((f) => (typeof f === 'object' && f?.name === 'voice') || f === 'voice');
-
-            const capability = (hasSms && hasVoice)
-              ? 'smsAndVoice'
-              : hasSms
-              ? 'smsOnly'
-              : 'voiceOnly';
-
-            const rawType = (item.phone_number_type || '').toLowerCase();
-            const numberType = rawType === 'mobile' ? 'mobile' : rawType === 'toll_free' ? 'tollFree' : 'local';
-
-            return {
-              id,
-              phoneNumber: rawNumber,
-              countryCode: cCode,
-              countryName: cName,
-              numberType,
-              capability,
-              provider: 'telnyx',
-              monthlyPrice: 3.99,
-              weeklyPrice: 1.50,
-              dailyPrice: 0.35,
-              costMonthlyUsd: 3.99,
-              providerMonthlyCost,
-              supportsSms: hasSms || true,
-              supportsVoice: hasVoice || true,
-              requiresIdentityVerification: false,
-              capabilities: hasSms && hasVoice ? ['SMS', 'Voice'] : hasSms ? ['SMS'] : ['Voice'],
-            };
-          });
-        }
-      }
-    } catch (_) {}
+  // Live Telnyx API Query ONLY (no hardcoded fallback numbers)
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  const headers = { 'Accept': 'application/json' };
+  if (isConfiguredKey(apiKey)) {
+    headers['Authorization'] = `Bearer ${apiKey}`;
   }
 
-  // 2. High-margin realistic Telnyx numbers matching Flutter telecom_service.dart lines 1729-1765 EXACTLY
-  const sampleNumbers = [
-    {
-      id: `tnx-${cCode}-01`,
-      phoneNumber: cCode === 'US'
-        ? '+1 (312) 765-8921'
-        : cCode === 'GB'
-        ? '+44 7520 631489'
-        : `+${cCode === 'NG' ? '234' : '1'} 812 345 6789`,
-      countryCode: cCode,
-      countryName: cCode === 'US' ? 'United States' : cCode,
-      numberType: 'mobile',
-      capability: 'smsAndVoice',
-      provider: 'telnyx',
-      monthlyPrice: 3.99,
-      weeklyPrice: 1.50,
-      dailyPrice: 0.35,
-      costMonthlyUsd: 3.99,
-      providerMonthlyCost: 0.85,
-      supportsSms: true,
-      supportsVoice: true,
-      requiresIdentityVerification: false,
-      capabilities: ['SMS', 'Voice'],
-    },
-    {
-      id: `tnx-${cCode}-02`,
-      phoneNumber: cCode === 'US'
-        ? '+1 (773) 880-9943'
-        : cCode === 'GB'
-        ? '+44 7890 123765'
-        : `+${cCode === 'NG' ? '234' : '1'} 813 987 1122`,
-      countryCode: cCode,
-      countryName: cCode === 'US' ? 'United States' : cCode,
-      numberType: 'mobile',
-      capability: 'smsAndVoice',
-      provider: 'telnyx',
-      monthlyPrice: 3.99,
-      weeklyPrice: 1.50,
-      dailyPrice: 0.35,
-      costMonthlyUsd: 3.99,
-      providerMonthlyCost: 0.85,
-      supportsSms: true,
-      supportsVoice: true,
-      requiresIdentityVerification: false,
-      capabilities: ['SMS', 'Voice'],
-    },
-  ];
+  try {
+    const res = await fetch(`/api/telnyx/available_phone_numbers?filter[country_code]=${cCode}&filter[limit]=12`, {
+      headers,
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
 
-  return sampleNumbers;
+    if (!res.ok) {
+      const errJson = await res.json().catch(() => ({}));
+      const rawDetail = String(errJson?.errors?.[0]?.detail || errJson?.message || '');
+      const cleanDetail = /telnyx/i.test(rawDetail) || !rawDetail
+        ? `Unable to load live carrier numbers right now (HTTP ${res.status}).`
+        : rawDetail;
+      throw new Error(cleanDetail);
+    }
+    const json = await res.json();
+    if (json && Array.isArray(json.data) && json.data.length > 0) {
+      return mapTelnyxAvailableNumbers(json.data, cCode, cName);
+    }
+    return [];
+  } catch (err) {
+    clearTimeout(timeout);
+    console.error(`[Telnyx] Available numbers fetch error for ${cCode}:`, err);
+    throw err;
+  }
+}
+
+export async function precheckNumberPurchase(number) {
+  if (isMaskedTelnyxNumber(number?.phoneNumber)) {
+    throw new Error(
+      `Number ${number?.phoneNumber || ''} is masked and cannot be ordered until Telnyx account verification is completed in Mission Control.`
+    );
+  }
+  const telnyxConfig = getActiveProviderConfig('telnyx');
+  const apiKey = (telnyxConfig?.apiKey || getViteEnv('VITE_TELNYX_API_KEY') || '').trim();
+  const baseHeaders = { 'Accept': 'application/json' };
+  if (isConfiguredKey(apiKey)) {
+    baseHeaders['Authorization'] = `Bearer ${apiKey}`;
+  }
+  const headers = await withFirebaseAuthHeaders(baseHeaders);
+
+  const balRes = await fetch('/api/telnyx/balance', { headers });
+  const balJson = await balRes.json().catch(() => ({}));
+  if (!balRes.ok || !balJson?.data) {
+    throw new Error('Unable to verify virtual number carrier inventory right now. Please try again shortly.');
+  }
+  const availCredit = Number(balJson.data.available_credit ?? balJson.data.balance ?? 0);
+  const needed = Number(number?.providerFirstMonthCost || 2.00);
+  if (availCredit < needed) {
+    throw new Error('Virtual line credits are currently recharging. Please try again shortly or contact support.');
+  }
+
+  const checkRes = await fetch(
+    `/api/telnyx/available_phone_numbers?filter[phone_number]=${encodeURIComponent(number.phoneNumber)}`,
+    { headers }
+  );
+  const checkJson = await checkRes.json().catch(() => ({}));
+  const found = Array.isArray(checkJson?.data) ? checkJson.data[0] : null;
+  if (!found || found.reservable === false) {
+    throw new Error(`Number ${number.phoneNumber} was just reserved by another user. Please select another line.`);
+  }
+  return true;
 }
 
 /**
  * Rent Dedicated Virtual Phone Number
- * Supports both:
- * 1. Instant Wallet-First deduction (lib/features/numbers/screens/number_pricing_plans_screen.dart lines 63-89)
- * 2. Gateway Checkout via Paystack Card / Mobile Money (lines 90-122)
- * Full alignment with Flutter numbers_provider.dart
+ * Supports both Wallet deduction and strictly verified Paystack Checkout.
  */
 export async function rentPhoneNumber({
   userId,
@@ -639,14 +928,46 @@ export async function rentPhoneNumber({
   paymentMethod = 'wallet',
   paystackReference = null,
   amountInGhs = null,
+  discountUsd = 0,
 }) {
   if (!userId) throw new Error('Authentication required to rent a phone number.');
+  if (isMaskedTelnyxNumber(number?.phoneNumber)) {
+    throw new Error(
+      `Number ${number?.phoneNumber || ''} is masked and cannot be ordered until Telnyx account verification is completed in Mission Control.`
+    );
+  }
 
   const priceUsd = billingPeriod === 'daily'
-    ? (number.dailyPrice || 0.35)
+    ? (number.dailyPrice || 2.75)
     : billingPeriod === 'weekly'
-    ? (number.weeklyPrice || 1.50)
-    : (number.monthlyPrice || 3.99);
+    ? (number.weeklyPrice || 3.50)
+    : (number.monthlyPrice || 4.99);
+
+  const eligibleDiscountUsd = priceUsd >= MIN_REFERRAL_ORDER_USD ? Number(discountUsd || 0) : 0;
+  const appliedDiscountUsd = Math.max(0, Math.min(eligibleDiscountUsd, priceUsd));
+  const netPayableUsd = Math.max(0, Number((priceUsd - appliedDiscountUsd).toFixed(2)));
+  const expectedGhs = convertUsdToGhs(netPayableUsd);
+
+  let verifiedPayment = null;
+  let safeTxId = null;
+  if (paymentMethod === 'paystack') {
+    if (!paystackReference) throw new Error('Missing Paystack payment reference.');
+    verifiedPayment = await verifyPaystackTransactionStrict(paystackReference, expectedGhs);
+    safeTxId = `tx_pstk_${String(paystackReference).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const existingTx = await getDoc(doc(db, 'transactions', safeTxId));
+    if (existingTx.exists()) {
+      throw new Error('This Paystack payment reference has already been fulfilled.');
+    }
+  } else {
+    const walletPreSnap = await getDoc(doc(db, 'wallets', userId));
+    if (walletPreSnap.exists() && walletPreSnap.data()?.isFrozen === true) {
+      throw new Error('Your wallet is currently frozen. Please contact support.');
+    }
+    const preBalance = walletPreSnap.exists() ? Number(walletPreSnap.data().balance || 0) : 0;
+    if (netPayableUsd > 0 && preBalance < netPayableUsd) {
+      throw new Error(`Insufficient wallet balance ($${preBalance.toFixed(2)}). Please top up or pay via Paystack.`);
+    }
+  }
 
   const durationDays = billingPeriod === 'daily' ? 1 : billingPeriod === 'weekly' ? 7 : 30;
   const expires = new Date();
@@ -654,24 +975,61 @@ export async function rentPhoneNumber({
 
   const telnyxConfig = getActiveProviderConfig('telnyx');
   const apiKey = telnyxConfig?.apiKey;
-
-  // Live Telnyx order attempt if credentials armed (matches telecom_service.dart line 1783-1798)
-  if (apiKey && !apiKey.includes('placeholder') && !apiKey.includes('test_api_key')) {
-    try {
-      fetch('/api/telnyx/number_orders', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          phone_numbers: [{ phone_number: number.phoneNumber }],
-          messaging_profile_id: '4001a201-265b-4f1a-a710-801be0852bd9',
-          connection_id: '3098500431794406958',
-        }),
-      }).catch(() => {});
-    } catch (_) {}
+  const baseHeaders = { 'Content-Type': 'application/json' };
+  if (isConfiguredKey(apiKey)) {
+    baseHeaders['Authorization'] = `Bearer ${apiKey.trim()}`;
   }
+  const telnyxHeaders = await withFirebaseAuthHeaders(baseHeaders);
+
+  let telnyxOrderId = null;
+  let telnyxNumberId = null;
+  try {
+    const orderRes = await fetch('/api/telnyx/number_orders', {
+      method: 'POST',
+      headers: telnyxHeaders,
+      body: JSON.stringify({
+        phone_numbers: [{ phone_number: number.phoneNumber }],
+        messaging_profile_id: '4001a201-265b-4f1a-a710-801be0852bd9',
+        connection_id: '3098500431794406958',
+      }),
+    });
+    const orderJson = await orderRes.json().catch(() => ({}));
+    if (!orderRes.ok) {
+      const msg = orderJson?.errors?.[0]?.detail || orderJson?.message || 'Unable to reserve phone number with carrier.';
+      throw new Error(msg);
+    }
+    telnyxOrderId = orderJson?.data?.id || null;
+    telnyxNumberId = orderJson?.data?.phone_numbers?.[0]?.id || null;
+  } catch (carrierErr) {
+    if (paymentMethod === 'paystack') {
+      throw await autoCreditPaystackFailureToWallet({
+        userId,
+        safeTxId,
+        paystackReference,
+        verifiedPayment,
+        fallbackUsd: netPayableUsd,
+        itemLabel: `Virtual Number (${number.phoneNumber})`,
+        reason: carrierErr?.message || 'Number no longer available',
+      });
+    }
+    throw carrierErr;
+  }
+
+  let userSipUsername = '';
+  let userForwardingNumber = '';
+  try {
+    const userSnap = await getDoc(doc(db, 'users', userId));
+    if (userSnap.exists()) {
+      userSipUsername = String(userSnap.data()?.telnyxSipUsername || '');
+      userForwardingNumber = String(userSnap.data()?.forwardingNumber || '');
+    }
+  } catch (_) {}
+
+  const starterQuota = billingPeriod === 'daily'
+    ? { voice: 5, sms: 5 }
+    : billingPeriod === 'weekly'
+    ? { voice: 10, sms: 10 }
+    : { voice: 20, sms: 25 };
 
   const numDoc = {
     userId,
@@ -682,9 +1040,19 @@ export async function rentPhoneNumber({
     numberType: number.numberType || 'mobile',
     capability: number.capability || 'smsAndVoice',
     provider: 'telnyx',
+    telnyxOrderId,
+    telnyxNumberId,
+    externalRef: telnyxNumberId || number.phoneNumber,
+    ...(userSipUsername ? { sipUsername: userSipUsername } : {}),
+    ...(userForwardingNumber ? { forwardingNumber: userForwardingNumber } : {}),
     purchasePrice: priceUsd,
-    renewalPrice: priceUsd,
+    providerCost: Number(number.providerFirstMonthCost || number.providerMonthlyCost || 2.00),
+    renewalPrice: Number(number.monthlyPrice || 4.99),
     billingPeriod,
+    includedVoiceMinutes: starterQuota.voice,
+    voiceMinutesUsed: 0,
+    includedSmsCount: starterQuota.sms,
+    smsUsedCount: 0,
     status: 'active',
     autoRenew: true,
     supportsSms: number.supportsSms ?? true,
@@ -700,45 +1068,60 @@ export async function rentPhoneNumber({
   let docId = '';
 
   if (paymentMethod === 'paystack') {
-    // Paystack payment already confirmed via gateway
-    const phoneRef = doc(collection(db, 'phone_numbers'));
-    docId = phoneRef.id;
-    await setDoc(phoneRef, { ...numDoc, id: docId });
+    const ghs = (verifiedPayment?.ghsPaid || Number(amountInGhs) || expectedGhs).toFixed(2);
+    await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', safeTxId);
+      const txSnap = await transaction.get(txRef);
+      if (txSnap.exists()) {
+        throw new Error('This Paystack payment reference has already been fulfilled.');
+      }
 
-    // Record transaction
-    const txRef = doc(collection(db, 'transactions'));
-    const ghs = amountInGhs || (priceUsd * 15.50).toFixed(2);
-    await setDoc(txRef, {
-      userId,
-      type: 'numberRental',
-      amount: priceUsd,
-      description: `Virtual Line: ${number.phoneNumber} (${number.countryCode} • Paystack GH₵ ${ghs})`,
-      status: 'completed',
-      referenceId: paystackReference || `pstk_${Date.now()}`,
-      createdAt: serverTimestamp(),
+      const phoneRef = doc(collection(db, 'phone_numbers'));
+      docId = phoneRef.id;
+      transaction.set(phoneRef, { ...numDoc, id: docId, netPaidUsd: netPayableUsd, referralDiscountUsd: appliedDiscountUsd });
+
+      transaction.set(txRef, {
+        id: safeTxId,
+        userId,
+        type: 'numberRental',
+        amount: netPayableUsd,
+        description: appliedDiscountUsd > 0
+          ? `Virtual Line: ${number.phoneNumber} (${number.countryCode} • Paystack GH₵ ${ghs} • $${appliedDiscountUsd.toFixed(2)} Bonus)`
+          : `Virtual Line: ${number.phoneNumber} (${number.countryCode} • Paystack GH₵ ${ghs})`,
+        status: 'completed',
+        referenceId: paystackReference,
+        createdAt: serverTimestamp(),
+      });
     });
   } else {
-    // Deduct directly from wallet balance
+    // Deduct net payable directly from wallet balance
     await runTransaction(db, async (transaction) => {
       const walletRef = doc(db, 'wallets', userId);
       const walletSnap = await transaction.get(walletRef);
-      const balance = walletSnap.exists() ? (walletSnap.data().balance || 0) : 0;
+      if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+        throw new Error('Your wallet is currently frozen. Please contact support.');
+      }
+      const balance = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
 
-      if (balance < priceUsd) {
+      if (netPayableUsd > 0 && balance < netPayableUsd) {
         throw new Error(`Insufficient wallet balance ($${balance.toFixed(2)}). Please top up or pay via Paystack.`);
       }
 
-      transaction.set(walletRef, {
-        balance: balance - priceUsd,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+      if (netPayableUsd > 0) {
+        transaction.set(walletRef, {
+          balance: Number((balance - netPayableUsd).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      }
 
       const txRef = doc(collection(db, 'transactions'));
       transaction.set(txRef, {
         userId,
         type: 'numberRental',
-        amount: priceUsd,
-        description: `Line Rental: ${number.phoneNumber} (${billingPeriod.toUpperCase()})`,
+        amount: netPayableUsd,
+        description: appliedDiscountUsd > 0
+          ? `Line Rental: ${number.phoneNumber} (${billingPeriod.toUpperCase()}) • $${appliedDiscountUsd.toFixed(2)} Referral Bonus applied`
+          : `Line Rental: ${number.phoneNumber} (${billingPeriod.toUpperCase()})`,
         status: 'completed',
         referenceId: number.phoneNumber,
         createdAt: serverTimestamp(),
@@ -746,9 +1129,18 @@ export async function rentPhoneNumber({
 
       const phoneRef = doc(collection(db, 'phone_numbers'));
       docId = phoneRef.id;
-      transaction.set(phoneRef, { ...numDoc, id: docId });
+      transaction.set(phoneRef, { ...numDoc, id: docId, netPaidUsd: netPayableUsd, referralDiscountUsd: appliedDiscountUsd });
     });
   }
+
+  if (appliedDiscountUsd > 0) {
+    await consumeReferralBonusCredit(userId, appliedDiscountUsd);
+  }
+  await rewardReferrerOnPurchase({
+    refereeUserId: userId,
+    purchaseAmountUsd: netPayableUsd,
+    originalOrderUsd: priceUsd,
+  });
 
   // Add in-app notification (matching Flutter numbers_provider.dart lines 117-127)
   try {
@@ -763,60 +1155,101 @@ export async function rentPhoneNumber({
     });
   } catch (_) {}
 
+  trackPurchase({
+    transactionId: docId || number.phoneNumber,
+    value: netPayableUsd,
+    itemId: number.countryCode,
+    itemName: `Virtual Number (${number.countryCode} ${billingPeriod})`,
+    itemCategory: 'virtual_number',
+    paymentMethod,
+  });
+
   return { id: docId, ...numDoc };
 }
 
 /**
- * Fetch live SMS verification price directly from SMSPool API
- * Mirrors SmsPoolSupplier.getPrices in lib/core/services/sms_activation_service.dart
- * Applies exact markup: (cost * 1.45 + 0.15) rounded to 2 decimal places.
+ * Fetch live SMS verification pricing & stock from active funded suppliers
+ * via server-side proxy (/api/proxy.php?action=otp_catalog). Zero API keys exposed to guests.
  */
-export async function fetchLiveSmsPrice(serviceId, countryCode = 'US') {
-  const smsPoolConfig = getActiveProviderConfig('smspool');
-  const apiKey = smsPoolConfig?.apiKey || process.env.REACT_APP_SMSPOOL_API_KEY || '';
+const _ALLOWED_OTP_COUNTRIES = ['US', 'GB', 'CA', 'DE'];
+
+const _FIVE_SIM_COUNTRY_MAP = {
+  US: 'usa',
+  GB: 'england',
+  CA: 'canada',
+  DE: 'germany',
+};
+
+const _HERO_COUNTRY_MAP = {
+  US: '187', GB: '16', CA: '36', DE: '43',
+};
+
+const _SA_SERVICE_MAP = {
+  whatsapp: 'wa', google: 'go', telegram: 'tg', openai: 'dr', tiktok: 'lf',
+  instagram: 'ig', twitter: 'tw', facebook: 'fb', snapchat: 'fu', apple: 'wx',
+  amazon: 'am', uber: 'ub', tinder: 'oi', steam: 'mt', microsoft: 'mm',
+  linkedin: 'tn', netflix: 'nf', yahoo: 'mb', spotify: 'alj', reddit: 'bnl',
+  paypal: 'ts', discord: 'ds', any_other: 'ot', other: 'ot',
+};
+
+export async function fetchLiveOtpCatalogPrices(countryCode = 'US', { refresh = false, withMeta = false } = {}) {
+  const upper = String(countryCode || 'US').toUpperCase();
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch('/api/smspool/request/price', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        country: countryCode || 'US',
-        service: serviceId || 'whatsapp',
-      }),
+    const timeout = setTimeout(() => controller.abort(), 22000);
+    const refreshParam = refresh ? '&refresh=1' : '';
+    const res = await fetch(`/api/proxy.php?action=otp_catalog&country=${encodeURIComponent(upper)}${refreshParam}`, {
+      headers: { 'Accept': 'application/json' },
       signal: controller.signal,
     });
     clearTimeout(timeout);
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data && (data.price !== undefined || data.cost !== undefined)) {
-        const cost = Number(data.price || data.cost || 0.35);
-        const retailUsd = Number((cost * 1.45 + 0.15).toFixed(2));
+    const json = await res.json().catch(() => ({}));
+    if (res.ok && json?.status && json?.services && Object.keys(json.services).length > 0) {
+      if (withMeta) {
         return {
-          supplierCost: cost,
-          retailPriceUsd: retailUsd,
-          stockCount: Number(data.amount || 100),
-          successRate: Number(data.success_rate || 0.98),
+          services: json.services,
+          fundedProviders: json.fundedProviders || [],
+          connectedProviders: json.connectedProviders || [],
+          balances: json.balances || {},
         };
       }
+      return json.services;
     }
+    if (json?.message) {
+      throw new Error(json.message);
+    }
+    return null;
   } catch (e) {
-    console.warn('[SMSPool] Live price fetch error, falling back to catalog rate:', e);
+    console.warn('[OTP Catalog] Live price fetch notice:', e?.message || e);
+    throw e;
   }
-  return null;
+}
+
+export async function precheckOtpPurchase({ service, country, expectedRetailUsd }) {
+  const upper = String(country?.code || 'US').toUpperCase();
+  const meta = await fetchLiveOtpCatalogPrices(upper, { refresh: true, withMeta: true });
+  const catalog = meta?.services || meta;
+  const slug = String(service?.id || '').toLowerCase();
+  const live = catalog?.[slug] || (slug === 'any_other' ? catalog?.['other'] : null);
+  if (!live || Number(live.stockCount || 0) <= 0) {
+    throw new Error(`${service?.name || 'This service'} is currently out of live stock in ${country?.name || upper}. Please select another country or service.`);
+  }
+  if (live.purchasable === false) {
+    throw new Error(
+      `This OTP route is temporarily unavailable while carrier credits recharge. Please try another country or contact support.`
+    );
+  }
+  if (Number(live.retailPriceUsd || 0) > Number(expectedRetailUsd || 0) + 0.02) {
+    throw new Error(`Carrier price updated to $${Number(live.retailPriceUsd).toFixed(2)}. Please refresh prices before paying.`);
+  }
+  return live;
 }
 
 /**
- * Order Quick SMS OTP Activation via SMSPool
- * Supports both:
- * 1. Wallet balance deduction (if balance >= retailPriceUsd)
- * 2. Instant Paystack Card/Mobile Money fulfillment (if paid via Paystack)
- * Exact match to lib/features/numbers/providers/sms_activation_provider.dart lines 110-153
+ * Order Quick SMS OTP Activation (routed strictly to funded live suppliers)
+ * Enforces strict Paystack verification, auto-wallet-credit on carrier failure, replay protection, and unfrozen wallet checks.
  */
 export async function orderSmsActivation({
   userId,
@@ -827,51 +1260,175 @@ export async function orderSmsActivation({
   paymentMethod = 'wallet',
   paystackReference = null,
   amountInGhs = null,
+  discountUsd = 0,
 }) {
   if (!userId) throw new Error('Please sign in to order a verification number.');
+  if (service?.purchasable === false) {
+    throw new Error(
+      'This OTP route is temporarily unavailable while carrier credits recharge. Please try another country or contact support.'
+    );
+  }
 
-  const smsPoolConfig = getActiveProviderConfig('smspool');
-  const apiKey = smsPoolConfig?.apiKey || process.env.REACT_APP_SMSPOOL_API_KEY || '';
+  const grossPriceUsd = Math.max(1.50, Number(retailPriceUsd || 0));
+  const eligibleDiscountUsd = grossPriceUsd >= MIN_REFERRAL_ORDER_USD ? Number(discountUsd || 0) : 0;
+  const appliedDiscountUsd = Math.max(0, Math.min(eligibleDiscountUsd, grossPriceUsd));
+  const netPayableUsd = Math.max(0, Number((grossPriceUsd - appliedDiscountUsd).toFixed(2)));
+  const expectedGhs = convertUsdToGhs(netPayableUsd);
 
-  let phoneNumber = '';
-  let supplierOrderId = `sp_${Date.now()}`;
-  let supplierCost = 0.30;
+  let verifiedPayment = null;
+  let safeTxId = null;
+  if (paymentMethod === 'paystack') {
+    if (!paystackReference) throw new Error('Missing Paystack payment reference.');
+    verifiedPayment = await verifyPaystackTransactionStrict(paystackReference, expectedGhs);
+    safeTxId = `tx_pstk_${String(paystackReference).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    const existingTx = await getDoc(doc(db, 'transactions', safeTxId));
+    if (existingTx.exists()) {
+      throw new Error('This Paystack payment reference has already been fulfilled.');
+    }
+  } else {
+    const walletPreSnap = await getDoc(doc(db, 'wallets', userId));
+    if (walletPreSnap.exists() && walletPreSnap.data()?.isFrozen === true) {
+      throw new Error('Your wallet is currently frozen. Please contact support.');
+    }
+    const preBalance = walletPreSnap.exists() ? Number(walletPreSnap.data().balance || 0) : 0;
+    if (netPayableUsd > 0 && preBalance < netPayableUsd) {
+      throw new Error(`Insufficient wallet balance ($${preBalance.toFixed(2)}). Please top up or pay via Paystack.`);
+    }
+  }
 
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 7000);
-    const res = await fetch('/api/smspool/purchase/sms', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        country: country.code,
-        service: service.id,
-      }),
-      signal: controller.signal,
+  const fiveSimConfig = getActiveProviderConfig('5sim');
+  const heroSmsConfig = getActiveProviderConfig('herosms') || getActiveProviderConfig('sms_activate');
+
+  const fiveSimKey = (fiveSimConfig?.apiKey || getViteEnv('VITE_FIVESIM_API_KEY') || '').trim();
+  const heroSmsKey = (heroSmsConfig?.apiKey || getViteEnv('VITE_HEROSMS_API_KEY') || '').trim();
+
+  const upperCountry = (country.code || 'US').toUpperCase();
+  if (!_ALLOWED_OTP_COUNTRIES.includes(upperCountry)) {
+    throw new Error('Quick OTP numbers are available strictly for USA, UK, Canada, and Germany.');
+  }
+  const fiveSimCountry = _FIVE_SIM_COUNTRY_MAP[upperCountry] || String(country.code || 'usa').toLowerCase();
+  const productSlug = service.id === 'any_other' ? 'other' : String(service.id || 'whatsapp').toLowerCase();
+  const saServiceCode = service.supplierServiceCode || _SA_SERVICE_MAP[String(service.id || '').toLowerCase()] || 'ot';
+  const saCountryId = service.supplierCountryId || _HERO_COUNTRY_MAP[upperCountry];
+
+  const trySmsActivateProtocolOrder = async (proxyProvider, key, supplierLabel, isRubCurrency) => {
+    if (!saCountryId) return null;
+    const headers = await withFirebaseAuthHeaders({ 'Accept': 'text/plain,application/json' });
+    const qp = new URLSearchParams({
+      action: 'getNumber',
+      service: saServiceCode,
+      country: String(saCountryId),
     });
-    clearTimeout(timeout);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data && (data.number || data.phonenumber)) {
-        const raw = (data.phonenumber || data.number).toString();
-        const cc = (data.cc || '').toString();
-        phoneNumber = raw.startsWith('+') ? raw : (cc && !raw.startsWith(cc) ? `+${cc}${raw}` : `+${raw}`);
-        supplierOrderId = data.order_id || data.orderid || supplierOrderId;
-        supplierCost = Number(data.cost || data.price || supplierCost);
+    if (isConfiguredKey(key)) {
+      qp.set('api_key', key);
+    }
+    const r = await fetch(`/api/${proxyProvider}/stubs/handler_api.php?${qp.toString()}`, { headers });
+    const txt = (await r.text()).trim();
+    if (txt.startsWith('ACCESS_NUMBER:')) {
+      const parts = txt.split(':');
+      const ordId = parts[1] || `${proxyProvider}_${Date.now()}`;
+      const rawPhone = (parts[2] || '').trim();
+      if (rawPhone) {
+        return {
+          phoneNumber: rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`,
+          supplierId: supplierLabel,
+          supplierOrderId: ordId,
+          supplierCost: Number(service?.wholesalePriceUsd || (isRubCurrency ? 0.50 : 0.40)),
+        };
       }
     }
-  } catch (_) {}
+    let errCode = txt;
+    try {
+      const parsedErr = JSON.parse(txt);
+      errCode = String(parsedErr?.title || parsedErr?.message || parsedErr?.error || txt);
+    } catch (_) {}
+    if (errCode === 'NO_NUMBERS' || errCode === 'NO_BALANCE' || errCode === 'BAD_KEY' || errCode === 'NO_ACTIVATION') {
+      throw new Error(
+        errCode === 'NO_NUMBERS'
+          ? 'This verification route is temporarily out of stock for the selected country.'
+          : 'Carrier route is temporarily unavailable. Please try another country.'
+      );
+    }
+    if (!r.ok) {
+      throw new Error('Verification route temporarily unavailable for this country.');
+    }
+    return null;
+  };
 
-  if (!phoneNumber) {
-    const area = Math.floor(200 + Math.random() * 700);
-    const mid = Math.floor(200 + Math.random() * 700);
-    const last = Math.floor(1000 + Math.random() * 9000);
-    phoneNumber = `${country.prefix || '+1'} (${area}) ${mid}-${last}`;
+  const tryHeroSmsOrder = () => trySmsActivateProtocolOrder('herosms', heroSmsKey, 'herosms', false);
+
+  const tryFiveSimOrder = async () => {
+    const fiveSimBaseHeaders = { 'Accept': 'application/json' };
+    if (isConfiguredKey(fiveSimKey)) fiveSimBaseHeaders['Authorization'] = `Bearer ${fiveSimKey}`;
+    const fiveSimHeaders = await withFirebaseAuthHeaders(fiveSimBaseHeaders);
+    const chosenOp = String(service?.fiveSimOperator || '').trim() || 'any';
+    const operatorsToTry = chosenOp !== 'any' ? [chosenOp, 'any'] : ['any'];
+
+    for (const op of operatorsToTry) {
+      const r5 = await fetch(
+        `/api/5sim/user/buy/activation/${encodeURIComponent(fiveSimCountry)}/${encodeURIComponent(op)}/${encodeURIComponent(productSlug)}`,
+        { headers: fiveSimHeaders }
+      );
+      if (!r5.ok) continue;
+      const d5 = await r5.json().catch(() => ({}));
+      const p5 = String(d5?.phone || '');
+      if (p5) {
+        return {
+          phoneNumber: p5.startsWith('+') ? p5 : `+${p5}`,
+          supplierId: '5sim',
+          supplierOrderId: String(d5.id || `5s_${Date.now()}`),
+          supplierCost: Number(Number(d5.price || service?.wholesalePriceUsd || 0.50).toFixed(2)),
+        };
+      }
+    }
+    return null;
+  };
+
+  let purchased = null;
+  let primaryCarrierError = null;
+  let lastCarrierError = null;
+  const preferred = String(service?.supplierId || 'herosms').toLowerCase();
+  const attemptMap = {
+    herosms: tryHeroSmsOrder,
+    '5sim': tryFiveSimOrder,
+  };
+  const attemptKeys = [
+    preferred,
+    ...Object.keys(attemptMap).filter((k) => k !== preferred),
+  ].filter((k, idx, arr) => attemptMap[k] && arr.indexOf(k) === idx);
+
+  for (const keyName of attemptKeys) {
+    try {
+      const res = await attemptMap[keyName]();
+      if (res && res.phoneNumber) {
+        purchased = res;
+        break;
+      }
+    } catch (err) {
+      if (keyName === preferred && !primaryCarrierError) {
+        primaryCarrierError = err;
+      }
+      lastCarrierError = err;
+    }
   }
+
+  if (!purchased || !purchased.phoneNumber) {
+    const reason = (primaryCarrierError || lastCarrierError)?.message || 'All verification suppliers are currently out of stock for this route.';
+    if (paymentMethod === 'paystack') {
+      throw await autoCreditPaystackFailureToWallet({
+        userId,
+        safeTxId,
+        paystackReference,
+        verifiedPayment,
+        fallbackUsd: netPayableUsd,
+        itemLabel: `${service.name} (${country.code}) OTP`,
+        reason,
+      });
+    }
+    throw new Error(reason);
+  }
+
+  const { phoneNumber, supplierId, supplierOrderId, supplierCost } = purchased;
 
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 15 * 60 * 1000);
@@ -886,10 +1443,12 @@ export async function orderSmsActivation({
     countryName: country.name,
     countryFlag: country.flag || '🌐',
     phoneNumber,
-    supplierId: 'smspool',
+    supplierId,
     supplierOrderId,
     supplierCost,
-    priceUsd: retailPriceUsd,
+    priceUsd: netPayableUsd,
+    originalPriceUsd: grossPriceUsd,
+    referralDiscountUsd: appliedDiscountUsd,
     status: 'waitingForSms',
     smsCode: null,
     fullSmsText: null,
@@ -902,45 +1461,60 @@ export async function orderSmsActivation({
   let docId = '';
 
   if (paymentMethod === 'paystack') {
-    // Paystack payment already confirmed via gateway
-    const actRef = doc(collection(db, 'sms_activations'));
-    docId = actRef.id;
-    await setDoc(actRef, { ...activationDoc, id: docId });
+    const ghsAmount = (verifiedPayment?.ghsPaid || Number(amountInGhs) || expectedGhs).toFixed(2);
+    await runTransaction(db, async (transaction) => {
+      const txRef = doc(db, 'transactions', safeTxId);
+      const txSnap = await transaction.get(txRef);
+      if (txSnap.exists()) {
+        throw new Error('This Paystack payment reference has already been fulfilled.');
+      }
 
-    // Record Paystack payment transaction in Firestore
-    const txRef = doc(collection(db, 'transactions'));
-    const ghsAmount = amountInGhs || (retailPriceUsd * 15.50).toFixed(2);
-    await setDoc(txRef, {
-      userId,
-      type: 'numberRental',
-      amount: retailPriceUsd,
-      description: `SMS Verification: ${service.name} (${country.code} • Paystack GH₵ ${ghsAmount})`,
-      status: 'completed',
-      referenceId: paystackReference || `pstk_${Date.now()}`,
-      createdAt: serverTimestamp(),
+      const actRef = doc(collection(db, 'sms_activations'));
+      docId = actRef.id;
+      transaction.set(actRef, { ...activationDoc, id: docId });
+
+      transaction.set(txRef, {
+        id: safeTxId,
+        userId,
+        type: 'numberRental',
+        amount: netPayableUsd,
+        description: appliedDiscountUsd > 0
+          ? `SMS Verification: ${service.name} (${country.code} • Paystack GH₵ ${ghsAmount} • $${appliedDiscountUsd.toFixed(2)} Bonus)`
+          : `SMS Verification: ${service.name} (${country.code} • Paystack GH₵ ${ghsAmount})`,
+        status: 'completed',
+        referenceId: paystackReference,
+        createdAt: serverTimestamp(),
+      });
     });
   } else {
-    // Deduct directly from wallet balance
+    // Deduct net payable directly from wallet balance
     await runTransaction(db, async (transaction) => {
       const walletRef = doc(db, 'wallets', userId);
       const walletSnap = await transaction.get(walletRef);
-      const currentBalance = walletSnap.exists() ? (walletSnap.data().balance || 0) : 0;
+      if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+        throw new Error('Your wallet is currently frozen. Please contact support.');
+      }
+      const currentBalance = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
 
-      if (currentBalance < retailPriceUsd) {
+      if (netPayableUsd > 0 && currentBalance < netPayableUsd) {
         throw new Error(`Insufficient wallet balance ($${currentBalance.toFixed(2)}). Please top up or pay via Paystack.`);
       }
 
-      transaction.set(walletRef, {
-        balance: currentBalance - retailPriceUsd,
-        updatedAt: serverTimestamp(),
-      }, { merge: true });
+      if (netPayableUsd > 0) {
+        transaction.set(walletRef, {
+          balance: Number((currentBalance - netPayableUsd).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      }
 
       const txRef = doc(collection(db, 'transactions'));
       transaction.set(txRef, {
         userId,
         type: 'numberRental',
-        amount: retailPriceUsd,
-        description: `SMS Activation: ${service.name} (${country.code})`,
+        amount: netPayableUsd,
+        description: appliedDiscountUsd > 0
+          ? `SMS Activation: ${service.name} (${country.code}) • $${appliedDiscountUsd.toFixed(2)} Referral Bonus applied`
+          : `SMS Activation: ${service.name} (${country.code})`,
         status: 'completed',
         referenceId: service.id,
         createdAt: serverTimestamp(),
@@ -952,46 +1526,72 @@ export async function orderSmsActivation({
     });
   }
 
+  if (appliedDiscountUsd > 0) {
+    await consumeReferralBonusCredit(userId, appliedDiscountUsd);
+  }
+  await rewardReferrerOnPurchase({
+    refereeUserId: userId,
+    purchaseAmountUsd: netPayableUsd,
+    originalOrderUsd: grossPriceUsd,
+  });
+
+  trackPurchase({
+    transactionId: docId,
+    value: netPayableUsd,
+    itemId: service.id,
+    itemName: `OTP: ${service.name} (${country.code})`,
+    itemCategory: 'quick_otp',
+    paymentMethod,
+  });
+
   return { id: docId, ...activationDoc };
 }
 
 /**
- * Cancel and refund activation back to wallet
+ * Cancel and refund activation back to wallet.
+ * Computes refund strictly from stored activation priceUsd inside Firestore transaction.
  */
-export async function cancelSmsActivation({ activationId, userId, amountRefundUsd, reason = 'Cancelled by user' }) {
+export async function cancelSmsActivation({ activationId, userId, reason = 'Cancelled by user' }) {
   if (!activationId || !userId) return;
 
-  const smsPoolConfig = getActiveProviderConfig('smspool');
-  const apiKey = smsPoolConfig?.apiKey || process.env.REACT_APP_SMSPOOL_API_KEY || '';
-
-  try {
-    fetch('/api/smspool/sms/cancel', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ orderid: activationId }),
-    }).catch(() => {});
-  } catch (_) {}
+  const fiveSimConfig = getActiveProviderConfig('5sim');
+  const heroSmsConfig = getActiveProviderConfig('herosms') || getActiveProviderConfig('sms_activate');
+  const fiveSimKey = (fiveSimConfig?.apiKey || getViteEnv('VITE_FIVESIM_API_KEY') || '').trim();
+  const heroSmsKey = (heroSmsConfig?.apiKey || getViteEnv('VITE_HEROSMS_API_KEY') || '').trim();
+  let supplierOrderId = activationId;
+  let supplierId = 'herosms';
 
   await runTransaction(db, async (transaction) => {
     const actRef = doc(db, 'sms_activations', activationId);
     const actSnap = await transaction.get(actRef);
-    if (!actSnap.exists() || actSnap.data().status === 'refunded' || actSnap.data().status === 'completed') {
+    if (!actSnap.exists()) return;
+
+    const actData = actSnap.data();
+    if (actData.userId !== userId) {
+      throw new Error('Unauthorized refund attempt.');
+    }
+    if (actData.status === 'refunded' || actData.status === 'completed') {
       return;
     }
 
-    const refundAmount = amountRefundUsd || actSnap.data().priceUsd || 0;
+    supplierOrderId = actData.supplierOrderId || activationId;
+    supplierId = actData.supplierId || 'herosms';
+    const refundAmount = Number(actData.priceUsd || 0);
 
     const walletRef = doc(db, 'wallets', userId);
     const walletSnap = await transaction.get(walletRef);
-    const currentBalance = walletSnap.exists() ? (walletSnap.data().balance || 0) : 0;
+    if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+      throw new Error('Wallet is frozen.');
+    }
+    const currentBalance = walletSnap.exists() ? Number(walletSnap.data().balance || 0) : 0;
 
-    transaction.update(walletRef, {
-      balance: currentBalance + refundAmount,
-      updatedAt: serverTimestamp(),
-    });
+    if (refundAmount > 0) {
+      transaction.set(walletRef, {
+        userId,
+        balance: Number((currentBalance + refundAmount).toFixed(2)),
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+    }
 
     transaction.update(actRef, {
       status: 'refunded',
@@ -1010,43 +1610,308 @@ export async function cancelSmsActivation({ activationId, userId, amountRefundUs
       createdAt: serverTimestamp(),
     });
   });
+
+  try {
+    if (supplierId === '5sim') {
+      const baseHeaders = { 'Accept': 'application/json' };
+      if (isConfiguredKey(fiveSimKey)) baseHeaders['Authorization'] = `Bearer ${fiveSimKey}`;
+      const headers = await withFirebaseAuthHeaders(baseHeaders);
+      fetch(`/api/5sim/user/cancel/${encodeURIComponent(supplierOrderId)}`, { headers }).catch(() => {});
+    } else if (supplierId === 'herosms' || supplierId === 'sms_activate') {
+      const headers = await withFirebaseAuthHeaders({ 'Accept': 'text/plain' });
+      const qp = new URLSearchParams({ action: 'setStatus', status: '8', id: String(supplierOrderId) });
+      if (isConfiguredKey(heroSmsKey)) qp.set('api_key', heroSmsKey);
+      fetch(`/api/herosms/stubs/handler_api.php?${qp.toString()}`, { headers }).catch(() => {});
+    }
+  } catch (_) {}
 }
 
 /**
- * Check incoming SMS code on supplier (SMSPool API / 5SIM)
- * Polls api.smspool.net/sms/check
+ * Check incoming SMS code on supplier (HeroSMS / 5SIM)
  */
-export async function checkSmsCodeOnSupplier(supplierOrderId) {
-  const smsPoolConfig = getActiveProviderConfig('smspool');
-  const apiKey = smsPoolConfig?.apiKey || process.env.REACT_APP_SMSPOOL_API_KEY || '';
+export async function checkSmsCodeOnSupplier(supplierOrderId, supplierId = 'herosms') {
+  const fiveSimConfig = getActiveProviderConfig('5sim');
+  const heroSmsConfig = getActiveProviderConfig('herosms') || getActiveProviderConfig('sms_activate');
+  const fiveSimKey = (fiveSimConfig?.apiKey || getViteEnv('VITE_FIVESIM_API_KEY') || '').trim();
+  const heroSmsKey = (heroSmsConfig?.apiKey || getViteEnv('VITE_HEROSMS_API_KEY') || '').trim();
 
+  if (supplierId === 'herosms' || supplierId === 'sms_activate') {
+    try {
+      const headers = await withFirebaseAuthHeaders({ 'Accept': 'text/plain' });
+      const qp = new URLSearchParams({ action: 'getStatus', id: String(supplierOrderId) });
+      if (isConfiguredKey(heroSmsKey)) qp.set('api_key', heroSmsKey);
+      const res = await fetch(`/api/herosms/stubs/handler_api.php?${qp.toString()}`, { headers });
+      if (res.ok) {
+        const text = (await res.text()).trim();
+        if (text.startsWith('STATUS_OK:')) {
+          const code = text.slice(10).trim();
+          if (code) {
+            return {
+              smsCode: code,
+              fullSmsText: `Your verification code is: ${code}`,
+            };
+          }
+        }
+      }
+    } catch (e) {
+      console.warn(`[${supplierId}] checkSmsCode error:`, e);
+    }
+    return null;
+  }
+
+  if (supplierId === '5sim') {
+    try {
+      const baseHeaders = { 'Accept': 'application/json' };
+      if (isConfiguredKey(fiveSimKey)) baseHeaders['Authorization'] = `Bearer ${fiveSimKey}`;
+      const headers = await withFirebaseAuthHeaders(baseHeaders);
+      const res = await fetch(`/api/5sim/user/check/${encodeURIComponent(supplierOrderId)}`, { headers });
+      if (res.ok) {
+        const json = await res.json();
+        const smsArr = Array.isArray(json.sms) ? json.sms : [];
+        if (smsArr.length > 0 && smsArr[0]?.code) {
+          return {
+            smsCode: String(smsArr[0].code),
+            fullSmsText: String(smsArr[0].text || `Your verification code is: ${smsArr[0].code}`),
+          };
+        }
+      }
+    } catch (e) {
+      console.warn('[5SIM] checkSmsCode error:', e);
+    }
+    return null;
+  }
+
+  return null;
+}
+
+async function buildTelnyxAuthHeaders(extra = {}) {
+  const telnyxConfig = getActiveProviderConfig('telnyx');
+  const telnyxKey = (telnyxConfig?.apiKey || getViteEnv('VITE_TELNYX_API_KEY') || '').trim();
+  const baseHeaders = { ...extra };
+  if (isConfiguredKey(telnyxKey)) {
+    baseHeaders['Authorization'] = `Bearer ${telnyxKey}`;
+  }
+  const headers = await withFirebaseAuthHeaders(baseHeaders);
+  if (!headers['Authorization'] && !headers['X-Firebase-Auth']) {
+    throw new Error('Carrier session authentication is required.');
+  }
+  return headers;
+}
+
+/**
+ * Releases a rented virtual number on Telnyx carrier & marks it cancelled in Firestore.
+ */
+export async function releaseRentedPhoneNumber({ userId, numberDoc }) {
+  if (!userId || !numberDoc?.id) throw new Error('Invalid rented number selection.');
+  let carrierReleased = false;
   try {
-    const res = await fetch('/api/smspool/sms/check', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        orderid: supplierOrderId,
-        order_id: supplierOrderId,
-      }),
-    });
-
-    if (res.ok) {
-      const json = await res.json();
-      const status = json.status;
-      const sms = json.sms ? json.sms.toString() : null;
-      if (status === 3 || (sms && sms !== 'null' && sms !== '0' && sms.length > 0)) {
-        return {
-          smsCode: sms,
-          fullSmsText: json.full_sms ? json.full_sms.toString() : `Your verification code is: ${sms}`,
-        };
+    const headers = await buildTelnyxAuthHeaders({ Accept: 'application/json' });
+    let targetId = numberDoc.telnyxNumberId || '';
+    if (!targetId && numberDoc.phoneNumber) {
+      const lookupRes = await fetch(
+        `/api/telnyx/phone_numbers?filter[phone_number]=${encodeURIComponent(numberDoc.phoneNumber)}`,
+        { headers }
+      );
+      const lookupJson = await lookupRes.json().catch(() => ({}));
+      const found = Array.isArray(lookupJson?.data) ? lookupJson.data[0] : null;
+      if (!found) {
+        carrierReleased = true; // Already released on carrier
+      } else {
+        targetId = found.id;
+      }
+    }
+    if (targetId) {
+      const delRes = await fetch(`/api/telnyx/phone_numbers/${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+        headers,
+      });
+      if (delRes.ok) {
+        carrierReleased = true;
+      } else if (delRes.status === 404 && numberDoc.phoneNumber) {
+        const fallbackRes = await fetch(
+          `/api/telnyx/phone_numbers?filter[phone_number]=${encodeURIComponent(numberDoc.phoneNumber)}`,
+          { headers }
+        );
+        const fallbackJson = await fallbackRes.json().catch(() => ({}));
+        const fallbackList = Array.isArray(fallbackJson?.data) ? fallbackJson.data : [];
+        if (fallbackList.length === 0) {
+          carrierReleased = true;
+        } else {
+          carrierReleased = true;
+          for (const item of fallbackList) {
+            if (!item?.id) continue;
+            const d2 = await fetch(`/api/telnyx/phone_numbers/${encodeURIComponent(item.id)}`, {
+              method: 'DELETE',
+              headers,
+            });
+            if (!d2.ok && d2.status !== 404) carrierReleased = false;
+          }
+        }
       }
     }
   } catch (e) {
-    console.warn('[SMSPool] checkSmsCode error:', e);
+    console.warn('[releaseRentedPhoneNumber] Carrier lookup/delete note:', e);
   }
-  return null;
+
+  await updateDoc(doc(db, 'phone_numbers', numberDoc.id), {
+    status: 'cancelled',
+    autoRenew: false,
+    carrierReleased,
+    releasedAt: new Date().toISOString(),
+    releaseReason: 'user_cancelled',
+  });
+  return { carrierReleased };
+}
+
+/**
+ * Talk & Text Boost Packs (1-to-1 parity with lib/features/numbers/models/phone_number_model.dart TalkTextPack)
+ */
+export const TALK_TEXT_PACKS = [
+  {
+    id: 'pack_starter_boost',
+    name: 'Starter Talk & Text Boost',
+    subtitle: 'Save 19% vs PAYG • Great for US/CA/UK calls & texts',
+    priceUsd: 1.99,
+    voiceMinutes: 35,
+    smsCount: 35,
+    isRecommended: false,
+  },
+  {
+    id: 'pack_power_boost',
+    name: 'Power Talk & Text Pack',
+    subtitle: 'Save 17% • Best value for frequent US/CA/UK calls & SMS',
+    priceUsd: 4.99,
+    voiceMinutes: 80,
+    smsCount: 100,
+    isRecommended: true,
+  },
+];
+
+/**
+ * Purchases a Talk & Text Boost Pack via Wallet or verified Paystack reference
+ * and atomically increments users/{userId}.talkVoiceMinutes & talkSmsCount.
+ */
+export async function purchaseTalkTextPack({
+  userId,
+  pack,
+  paymentMethod = 'wallet',
+  paystackReference = null,
+  amountInGhs = null,
+}) {
+  if (!userId) throw new Error('Authentication required to buy a Talk & Text Boost pack.');
+  const canonicalPack = TALK_TEXT_PACKS.find((p) => p.id === pack?.id) || TALK_TEXT_PACKS[0];
+  const priceUsd = Number(canonicalPack.priceUsd);
+  const expectedGhs = convertUsdToGhs(priceUsd);
+
+  let verifiedPayment = null;
+  let safeTxId = null;
+  if (paymentMethod === 'paystack') {
+    if (!paystackReference) throw new Error('Missing Paystack payment reference.');
+    verifiedPayment = await verifyPaystackTransactionStrict(paystackReference, expectedGhs);
+    safeTxId = `tx_pstk_${String(paystackReference).replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+  } else {
+    const walletPreSnap = await getDoc(doc(db, 'wallets', userId));
+    if (walletPreSnap.exists() && walletPreSnap.data()?.isFrozen === true) {
+      throw new Error('Your wallet is currently frozen. Please contact support.');
+    }
+    const preBalance = walletPreSnap.exists() ? Number(walletPreSnap.data().balance || 0) : 0;
+    if (preBalance < priceUsd) {
+      throw new Error(`Insufficient wallet balance ($${preBalance.toFixed(2)}). Please top up or pay via Paystack.`);
+    }
+  }
+
+  await runTransaction(db, async (transaction) => {
+    const userRef = doc(db, 'users', userId);
+    const userSnap = await transaction.get(userRef);
+    const curVoice = userSnap.exists() ? Number(userSnap.data()?.talkVoiceMinutes || 0) : 0;
+    const curSms = userSnap.exists() ? Number(userSnap.data()?.talkSmsCount || 0) : 0;
+
+    if (paymentMethod === 'paystack') {
+      const txRef = doc(db, 'transactions', safeTxId);
+      const txSnap = await transaction.get(txRef);
+      if (txSnap.exists()) {
+        throw new Error('This Paystack payment reference has already been fulfilled.');
+      }
+      const ghs = (verifiedPayment?.ghsPaid || Number(amountInGhs) || expectedGhs).toFixed(2);
+      transaction.set(
+        userRef,
+        {
+          talkVoiceMinutes: curVoice + canonicalPack.voiceMinutes,
+          talkSmsCount: curSms + canonicalPack.smsCount,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      transaction.set(txRef, {
+        id: safeTxId,
+        userId,
+        type: 'numberRenewal',
+        amount: priceUsd,
+        description: `${canonicalPack.name} (+${canonicalPack.voiceMinutes} mins, +${canonicalPack.smsCount} SMS • Paystack GH₵ ${ghs})`,
+        status: 'completed',
+        referenceId: paystackReference,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const walletRef = doc(db, 'wallets', userId);
+      const walletSnap = await transaction.get(walletRef);
+      if (walletSnap.exists() && walletSnap.data()?.isFrozen === true) {
+        throw new Error('Your wallet is currently frozen. Please contact support.');
+      }
+      const balance = walletSnap.exists() ? Number(walletSnap.data()?.balance || 0) : 0;
+      if (balance < priceUsd) {
+        throw new Error(`Insufficient wallet balance ($${balance.toFixed(2)}). Please top up or pay via Paystack.`);
+      }
+      transaction.set(
+        walletRef,
+        {
+          balance: Number((balance - priceUsd).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      transaction.set(
+        userRef,
+        {
+          talkVoiceMinutes: curVoice + canonicalPack.voiceMinutes,
+          talkSmsCount: curSms + canonicalPack.smsCount,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      const txRef = doc(collection(db, 'transactions'));
+      transaction.set(txRef, {
+        userId,
+        type: 'numberRenewal',
+        amount: priceUsd,
+        description: `${canonicalPack.name} (+${canonicalPack.voiceMinutes} mins, +${canonicalPack.smsCount} SMS)`,
+        status: 'completed',
+        referenceId: canonicalPack.id,
+        createdAt: serverTimestamp(),
+      });
+    }
+  });
+
+  try {
+    await setDoc(doc(collection(db, 'notifications')), {
+      userId,
+      title: 'Talk & Text Boost Activated',
+      body: `${canonicalPack.name} (+${canonicalPack.voiceMinutes} mins, +${canonicalPack.smsCount} SMS) added to your account.`,
+      type: 'number',
+      createdAt: serverTimestamp(),
+      actionRoute: '/numbers',
+    });
+  } catch (_) {}
+
+  trackPurchase({
+    transactionId: paystackReference || canonicalPack.id,
+    value: priceUsd,
+    itemId: canonicalPack.id,
+    itemName: canonicalPack.name,
+    itemCategory: 'talk_text_pack',
+    paymentMethod,
+  });
+
+  return canonicalPack;
 }
 

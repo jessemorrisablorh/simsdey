@@ -1,11 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { ShoppingBag, Globe, Smartphone, Search, RefreshCw, CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { collection, onSnapshot } from 'firebase/firestore';
+import { useSearchParams } from 'react-router-dom';
 import { db } from '../../firebase';
 import { useAuth } from '../../context/AuthContext';
 
 export default function AdminOrdersPage() {
-  const [activeTab, setActiveTab] = useState('esim'); // 'esim' or 'sms'
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') === 'sms' ? 'sms' : 'esim';
+  const [activeTab, setActiveTab] = useState(initialTab); // 'esim' or 'sms'
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t === 'esim' || t === 'sms') {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
   const [esimOrders, setEsimOrders] = useState([]);
   const [smsActivations, setSmsActivations] = useState([]);
   const [search, setSearch] = useState('');
@@ -83,7 +93,10 @@ export default function AdminOrdersPage() {
         {/* Tab Toggle */}
         <div className="flex p-1 bg-obsidian-card border border-obsidian-border rounded-xl self-start sm:self-auto">
           <button
-            onClick={() => setActiveTab('esim')}
+            onClick={() => {
+              setActiveTab('esim');
+              setSearchParams({ tab: 'esim' }, { replace: true });
+            }}
             className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeTab === 'esim' ? 'bg-brand-500 text-obsidian-bg' : 'text-slate-400 hover:text-white'
             }`}
@@ -91,7 +104,10 @@ export default function AdminOrdersPage() {
             eSIM Orders ({esimOrders.length})
           </button>
           <button
-            onClick={() => setActiveTab('sms')}
+            onClick={() => {
+              setActiveTab('sms');
+              setSearchParams({ tab: 'sms' }, { replace: true });
+            }}
             className={`px-4 py-2 rounded-lg text-xs font-bold transition-all ${
               activeTab === 'sms' ? 'bg-brand-500 text-obsidian-bg' : 'text-slate-400 hover:text-white'
             }`}
@@ -177,7 +193,7 @@ export default function AdminOrdersPage() {
                         </span>
                       </div>
                       <div className="text-xs text-slate-400 mt-0.5">
-                        User: {act.userEmail || act.userId?.substring(0, 10)} • Supplier: {act.supplierId || 'smspool'}
+                        User: {act.userEmail || act.userId?.substring(0, 10)} • Supplier: {act.supplierId || 'herosms'}
                       </div>
                     </div>
                   </div>

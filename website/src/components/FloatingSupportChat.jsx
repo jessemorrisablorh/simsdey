@@ -146,9 +146,9 @@ export default function FloatingSupportChat({ isOpen, setIsOpen }) {
           <div>
             <div className="flex items-center gap-1.5">
               <h3 className="font-extrabold text-white text-sm">Simsdey Live Support</h3>
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-brand-500/20 text-brand-400">24/7</span>
+              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-brand-500/20 text-brand-400">Live</span>
             </div>
-            <p className="text-[11px] text-slate-400">Typically replies in 2 minutes</p>
+            <p className="text-[11px] text-slate-300">Support chat for orders &amp; billing</p>
           </div>
         </div>
 
@@ -202,7 +202,7 @@ export default function FloatingSupportChat({ isOpen, setIsOpen }) {
                 )}
                 <p className="whitespace-pre-wrap">{msg.text}</p>
               </div>
-              <span className="text-[10px] text-slate-500 mt-1 px-1">{time}</span>
+              <span className="text-[10px] text-slate-400 mt-1 px-1">{time}</span>
             </div>
           );
         })}
@@ -212,12 +212,16 @@ export default function FloatingSupportChat({ isOpen, setIsOpen }) {
 
       {/* Message Input Footer */}
       <form onSubmit={handleSendMessage} className="p-3 bg-[#0F172A] border-t border-obsidian-border flex items-center gap-2">
+        <label htmlFor="support-chat-input" className="sr-only">
+          Write a support message
+        </label>
         <input
+          id="support-chat-input"
           type="text"
           value={newMessage}
           onChange={(e) => setNewMessage(e.target.value)}
           placeholder="Type your message here..."
-          className="flex-1 px-3.5 py-2.5 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-500 focus:border-brand-500 focus:outline-none transition-colors"
+          className="flex-1 px-3.5 py-2.5 rounded-xl bg-obsidian-bg border border-obsidian-border text-white text-xs placeholder:text-slate-400 focus:border-brand-500 focus:outline-none transition-colors"
         />
         <button
           type="submit"

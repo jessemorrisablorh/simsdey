@@ -1,27 +1,37 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  onAuthStateChanged, 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut as fbSignOut,
-  sendPasswordResetEmail
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signOut as fbSignOut
 } from 'firebase/auth';
-import { 
-  doc, 
-  getDoc, 
-  setDoc, 
-  onSnapshot, 
-  serverTimestamp 
+import {
+  doc,
+  setDoc,
+  onSnapshot,
+  serverTimestamp
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
+import {
+  WELCOME_BONUS_USD,
+  generateReferralCode,
+  ensureUserReferralProfile,
+  redeemReferralCode,
+} from '../services/referralService';
+import { subscribeToUsdToGhsRate, subscribeToProviderConfigs, syncReadOnlyCatalogKeysToServerProxy } from '../services/providerConfigService';
+import { getUsdToGhsRate } from '../services/paystackService';
+import { clearEsimPlansCache } from '../services/telecomService';
+import { hasOptionalStorageConsent } from '../components/CookieConsentBanner';
+import { setAnalyticsUser, trackEvent } from '../services/analyticsService';
 
 const AuthContext = createContext(null);
 
 export const CURRENCIES = {
   USD: { code: 'USD', symbol: '$', rate: 1.0, flag: '🇺🇸', name: 'US Dollar' },
   GHS: { code: 'GHS', symbol: 'GH₵', rate: 15.5, flag: '🇬🇭', name: 'Ghana Cedi' },
-  NGN: { code: 'NGN', symbol: '₦', rate: 1480.0, flag: '🇳🇬', name: 'Nigerian Naira' },
   GBP: { code: 'GBP', symbol: '£', rate: 0.79, flag: '🇬🇧', name: 'British Pound' },
+  NGN: { code: 'NGN', symbol: '₦', rate: 1680.0, flag: '🇳🇬', name: 'Nigerian Naira' },
   EUR: { code: 'EUR', symbol: '€', rate: 0.92, flag: '🇪🇺', name: 'Euro' },
   KES: { code: 'KES', symbol: 'KSh', rate: 130.0, flag: '🇰🇪', name: 'Kenyan Shilling' },
   ZAR: { code: 'ZAR', symbol: 'R', rate: 18.5, flag: '🇿🇦', name: 'South African Rand' },
@@ -38,13 +48,16 @@ export const CURRENCIES = {
 export function AuthProvider({ children }) {
   const [currentUser, setCurrentUser] = useState(null);
   const [userProfile, setUserProfile] = useState(null);
+  const [tokenRole, setTokenRole] = useState('');
   const [walletBalance, setWalletBalance] = useState(0.00);
   const [loading, setLoading] = useState(true);
+  const [usdToGhsRate, setUsdToGhsRateState] = useState(() => getUsdToGhsRate());
+  const [providerConfigsVersion, setProviderConfigsVersion] = useState(0);
   const [activeCurrency, setActiveCurrencyState] = useState(() => {
     try {
       const saved = localStorage.getItem('simsdey_currency');
       if (saved && CURRENCIES[saved]) return CURRENCIES[saved];
-    } catch (_) {}
+    } catch (_) { }
     return CURRENCIES.USD;
   });
 
@@ -55,86 +68,216 @@ export function AuthProvider({ children }) {
     }
     setActiveCurrencyState(curr);
     try {
-      localStorage.setItem('simsdey_currency', curr.code);
-    } catch (_) {}
+      if (hasOptionalStorageConsent()) {
+        localStorage.setItem('simsdey_currency', curr.code);
+      }
+    } catch (_) { }
   };
 
   useEffect(() => {
+    const unsubFx = subscribeToUsdToGhsRate((newRate) => {
+      if (newRate > 0) {
+        CURRENCIES.GHS.rate = newRate;
+        setUsdToGhsRateState(newRate);
+        setActiveCurrencyState((prev) =>
+          prev?.code === 'GHS' ? { ...prev, rate: newRate } : prev
+        );
+      }
+    });
+    return () => unsubFx();
+  }, []);
+
+  useEffect(() => {
+    let unsubUserDoc = () => { };
+    let unsubWallet = () => { };
+    let unsubProviders = () => { };
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      unsubUserDoc();
+      unsubWallet();
+      unsubProviders();
       setCurrentUser(user);
+      setAnalyticsUser(user?.uid || null);
+
       if (user) {
-        // Fetch or listen to user doc
-        const userRef = doc(db, 'users', user.uid);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) {
-          setUserProfile(userSnap.data());
-        } else {
-          // Create user doc if not existing
-          const initialData = {
-            id: user.uid,
-            email: user.email,
-            fullName: user.displayName || user.email.split('@')[0],
-            role: user.email.toLowerCase().includes('admin') ? 'admin' : 'customer',
-            createdAt: serverTimestamp(),
-            status: 'active',
-          };
-          await setDoc(userRef, initialData, { merge: true });
-          setUserProfile(initialData);
+        setLoading(true);
+        try {
+          const tokenRes = await user.getIdTokenResult();
+          setTokenRole(String(tokenRes?.claims?.role || ''));
+        } catch (_) {
+          setTokenRole('');
         }
+        const userRef = doc(db, 'users', user.uid);
 
-        // Real-time listener for wallet
-        const walletRef = doc(db, 'wallets', user.uid);
-        const unsubWallet = onSnapshot(walletRef, (snap) => {
-          if (snap.exists()) {
-            setWalletBalance(snap.data().balance || 0.00);
-          } else {
-            setDoc(walletRef, { userId: user.uid, balance: 15.00, currency: 'USD' }, { merge: true });
-            setWalletBalance(15.00);
+        // Wait for initial Firestore profile snapshot before releasing loading gate so role checks don't race
+        unsubUserDoc = onSnapshot(
+          userRef,
+          async (userSnap) => {
+            if (userSnap.exists()) {
+              const data = userSnap.data();
+              setUserProfile(data);
+              if (!data.referralCode) {
+                ensureUserReferralProfile(user.uid, data.fullName || user.displayName || 'Traveler');
+              }
+            } else {
+              const fallbackName = user.displayName || user.email?.split('@')[0] || 'Traveler';
+              const ownCode = generateReferralCode(user.uid, fallbackName);
+              const initialData = {
+                id: user.uid,
+                userId: user.uid,
+                email: user.email,
+                fullName: fallbackName,
+                role: 'user',
+                referralCode: ownCode,
+                referralBonusCredit: 0.0,
+                referralRewarded: false,
+                createdAt: serverTimestamp(),
+                status: 'active',
+                accountStatus: 'active',
+              };
+              try {
+                await setDoc(userRef, initialData, { merge: true });
+              } catch (_) {}
+              setUserProfile(initialData);
+              ensureUserReferralProfile(user.uid, fallbackName, ownCode);
+            }
+            setLoading(false);
+          },
+          (err) => {
+            console.warn('[Auth] User profile listener error:', err);
+            setLoading(false);
           }
-        });
+        );
 
-        setLoading(false);
-        return () => unsubWallet();
+        // Real-time listener for wallet (production-safe $0.00 default balance)
+        const walletRef = doc(db, 'wallets', user.uid);
+        unsubWallet = onSnapshot(
+          walletRef,
+          (snap) => {
+            if (snap.exists()) {
+              setWalletBalance(snap.data().balance || 0.00);
+            } else {
+              setDoc(
+                walletRef,
+                { userId: user.uid, balance: 0.00, currency: 'USD', lastUpdatedAt: serverTimestamp() },
+                { merge: true }
+              ).catch(() => {});
+              setWalletBalance(0.00);
+            }
+          },
+          () => {}
+        );
       } else {
         setUserProfile(null);
+        setTokenRole('');
         setWalletBalance(0.00);
         setLoading(false);
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubUserDoc();
+      unsubWallet();
+      unsubProviders();
+      unsubscribe();
+    };
   }, []);
 
-  const login = (email, password) => {
-    return signInWithEmailAndPassword(auth, email, password);
+  const login = async (email, password) => {
+    const res = await signInWithEmailAndPassword(auth, email, password);
+    trackEvent('login', { method: 'email' });
+    return res;
   };
 
-  const register = async (email, password, fullName, referralCode = '', country = 'US') => {
-    const res = await createUserWithEmailAndPassword(auth, email, password);
-    const userRef = doc(db, 'users', res.user.uid);
+  const register = async (email, password, fullName, friendReferralCode = '', country = 'US') => {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (fullName || '').trim();
+    const res = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    const uid = res.user.uid;
+    const userRef = doc(db, 'users', uid);
+
+    const ownCode = generateReferralCode(uid, cleanName);
     const initialData = {
-      id: res.user.uid,
-      email: res.user.email,
-      fullName: fullName.trim(),
+      id: uid,
+      userId: uid,
+      email: cleanEmail,
+      fullName: cleanName,
       country: country || 'US',
-      role: email.toLowerCase().includes('admin') ? 'admin' : 'customer',
-      referralCode: referralCode.trim() || `SIMS${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+      role: 'user',
+      referralCode: ownCode,
+      referralBonusCredit: 0.0,
+      referralRewarded: false,
       status: 'active',
+      accountStatus: 'active',
       createdAt: serverTimestamp(),
     };
-    await setDoc(userRef, initialData);
+    await setDoc(userRef, initialData, { merge: true });
 
-    // Initial welcome balance in wallet
-    const walletRef = doc(db, 'wallets', res.user.uid);
-    await setDoc(walletRef, {
-      userId: res.user.uid,
-      balance: 10.00, // $10 welcome balance
-      currency: 'USD',
-      updatedAt: serverTimestamp(),
-    });
+    // Provision user's own referral code in `referral_codes` & `referrals`
+    await ensureUserReferralProfile(uid, cleanName, ownCode);
+
+    // Redeem friend's invite code (entered in form or captured from ?ref= link)
+    let pendingCode = (friendReferralCode || '').trim().toUpperCase();
+    if (!pendingCode) {
+      try {
+        pendingCode = (
+          sessionStorage.getItem('simsdey_pending_ref') ||
+          localStorage.getItem('simsdey_pending_ref') ||
+          ''
+        ).trim().toUpperCase();
+      } catch (_) { }
+    }
+
+    if (pendingCode) {
+      const redeemed = await redeemReferralCode({
+        code: pendingCode,
+        refereeUserId: uid,
+        refereeName: cleanName,
+        refereeEmail: cleanEmail,
+      });
+      if (redeemed.success) {
+        initialData.referredBy = redeemed.referrerUserId;
+        initialData.referralCodeUsed = pendingCode;
+        initialData.referralBonusCredit = redeemed.welcomeBonusUsd ?? WELCOME_BONUS_USD;
+        try {
+          sessionStorage.removeItem('simsdey_pending_ref');
+          localStorage.removeItem('simsdey_pending_ref');
+        } catch (_) { }
+      }
+    }
+
+    // Production wallet initialization ($0.00 cash; referral discount sits on referralBonusCredit)
+    const walletRef = doc(db, 'wallets', uid);
+    await setDoc(
+      walletRef,
+      {
+        userId: uid,
+        balance: 0.00,
+        currency: 'USD',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     setUserProfile(initialData);
-    setWalletBalance(10.00);
+    setWalletBalance(0.00);
+    trackEvent('sign_up', { method: 'email', country: country || 'US' });
+
+    // Trigger admin-drafted Brevo welcome email (non-blocking, idempotent server-side)
+    res.user
+      .getIdToken()
+      .then((idTok) =>
+        fetch('/api/proxy.php?action=send_welcome_email', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${idTok}`,
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        })
+      )
+      .catch(() => {});
+
     return res;
   };
 
@@ -148,11 +291,33 @@ export function AuthProvider({ children }) {
 
   const formatPrice = (usdAmount, options = {}) => {
     const val = typeof usdAmount === 'number' ? usdAmount : parseFloat(usdAmount) || 0;
-    const converted = val * activeCurrency.rate;
+    const effectiveRate = activeCurrency.code === 'GHS' ? usdToGhsRate : activeCurrency.rate;
+    const converted = val * effectiveRate;
     return `${activeCurrency.symbol}${converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2, ...options })}`;
   };
 
-  const isAdmin = userProfile?.role === 'admin' || userProfile?.isAdmin === true || currentUser?.email?.toLowerCase().includes('admin');
+  const profileRole = String(userProfile?.role || '').toLowerCase().trim();
+  const claimRole = String(tokenRole || '').toLowerCase().trim();
+  const isAdmin =
+    profileRole === 'admin' ||
+    profileRole === 'superadmin' ||
+    userProfile?.isAdmin === true ||
+    claimRole === 'admin' ||
+    claimRole === 'superadmin';
+
+  // Sync provider configs & server catalog keys strictly for verified admin sessions
+  useEffect(() => {
+    if (!currentUser || !isAdmin) return undefined;
+    const unsub = subscribeToProviderConfigs(async () => {
+      clearEsimPlansCache();
+      try {
+        const token = await currentUser.getIdToken();
+        await syncReadOnlyCatalogKeysToServerProxy(token);
+      } catch (_) {}
+      setProviderConfigsVersion((v) => v + 1);
+    });
+    return () => unsub();
+  }, [currentUser, isAdmin]);
 
   return (
     <AuthContext.Provider
@@ -162,6 +327,8 @@ export function AuthProvider({ children }) {
         walletBalance,
         setWalletBalance,
         loading,
+        usdToGhsRate,
+        providerConfigsVersion,
         activeCurrency,
         setActiveCurrency,
         formatPrice,

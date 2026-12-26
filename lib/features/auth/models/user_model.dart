@@ -20,6 +20,13 @@ class UserModel {
   final String? addressDocumentUrl;
   final String? complianceNotes;
   final String? blockReason;
+  final String? referralCode;
+  final String? referredBy;
+  final String? referralCodeUsed;
+  final double referralBonusCredit;
+  final bool referralRewarded;
+  final int talkVoiceMinutes;
+  final int talkSmsCount;
 
   const UserModel({
     required this.id,
@@ -40,6 +47,13 @@ class UserModel {
     this.addressDocumentUrl,
     this.complianceNotes,
     this.blockReason,
+    this.referralCode,
+    this.referredBy,
+    this.referralCodeUsed,
+    this.referralBonusCredit = 0.0,
+    this.referralRewarded = false,
+    this.talkVoiceMinutes = 0,
+    this.talkSmsCount = 0,
   });
 
   bool get isActive => accountStatus == AccountStatus.active;
@@ -87,6 +101,13 @@ class UserModel {
       addressDocumentUrl: map['addressDocumentUrl'] as String?,
       complianceNotes: map['complianceNotes'] as String?,
       blockReason: (map['blockReason'] as String?) ?? (map['complianceNotes'] as String?),
+      referralCode: map['referralCode'] as String?,
+      referredBy: map['referredBy'] as String?,
+      referralCodeUsed: map['referralCodeUsed'] as String?,
+      referralBonusCredit: (map['referralBonusCredit'] as num?)?.toDouble() ?? 0.0,
+      referralRewarded: map['referralRewarded'] as bool? ?? false,
+      talkVoiceMinutes: (map['talkVoiceMinutes'] as num?)?.toInt() ?? 0,
+      talkSmsCount: (map['talkSmsCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -116,6 +137,13 @@ class UserModel {
       'addressDocumentUrl': addressDocumentUrl,
       'complianceNotes': complianceNotes,
       'blockReason': blockReason,
+      if (referralCode != null) 'referralCode': referralCode,
+      if (referredBy != null) 'referredBy': referredBy,
+      if (referralCodeUsed != null) 'referralCodeUsed': referralCodeUsed,
+      'referralBonusCredit': referralBonusCredit,
+      'referralRewarded': referralRewarded,
+      'talkVoiceMinutes': talkVoiceMinutes,
+      'talkSmsCount': talkSmsCount,
     };
   }
 
@@ -136,6 +164,13 @@ class UserModel {
     String? addressDocumentUrl,
     String? complianceNotes,
     String? blockReason,
+    String? referralCode,
+    String? referredBy,
+    String? referralCodeUsed,
+    double? referralBonusCredit,
+    bool? referralRewarded,
+    int? talkVoiceMinutes,
+    int? talkSmsCount,
   }) {
     return UserModel(
       id: id,
@@ -156,6 +191,13 @@ class UserModel {
       addressDocumentUrl: addressDocumentUrl ?? this.addressDocumentUrl,
       complianceNotes: complianceNotes ?? this.complianceNotes,
       blockReason: blockReason ?? this.blockReason,
+      referralCode: referralCode ?? this.referralCode,
+      referredBy: referredBy ?? this.referredBy,
+      referralCodeUsed: referralCodeUsed ?? this.referralCodeUsed,
+      referralBonusCredit: referralBonusCredit ?? this.referralBonusCredit,
+      referralRewarded: referralRewarded ?? this.referralRewarded,
+      talkVoiceMinutes: talkVoiceMinutes ?? this.talkVoiceMinutes,
+      talkSmsCount: talkSmsCount ?? this.talkSmsCount,
     );
   }
 }

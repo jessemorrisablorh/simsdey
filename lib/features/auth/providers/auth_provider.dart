@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/services/app_providers.dart';
+import '../../../core/services/analytics_service.dart';
 import '../../../core/constants/telecom_constants.dart';
 import '../../security/providers/security_provider.dart';
 import '../../security/services/security_storage_service.dart';
@@ -23,6 +24,7 @@ class AuthController extends Notifier<AsyncValue<void>> {
     state = const AsyncValue.loading();
     try {
       await ref.read(authServiceProvider).signInWithEmailAndPassword(email, password);
+      AnalyticsService.instance.logLogin(method: 'email');
       state = const AsyncValue.data(null);
       return true;
     } catch (e, st) {
@@ -57,6 +59,7 @@ class AuthController extends Notifier<AsyncValue<void>> {
       ref.read(securityProvider.notifier).reset();
       ref.read(appLockControllerProvider.notifier).unlock();
 
+      AnalyticsService.instance.logSignUp(method: 'email', country: country);
       state = const AsyncValue.data(null);
       return true;
     } catch (e, st) {
@@ -69,6 +72,7 @@ class AuthController extends Notifier<AsyncValue<void>> {
     state = const AsyncValue.loading();
     try {
       await ref.read(authServiceProvider).signInWithGoogle();
+      AnalyticsService.instance.logLogin(method: 'google');
       state = const AsyncValue.data(null);
     } catch (e, st) {
       state = AsyncValue.error(e, st);

@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:simsdey/features/calls/models/call_model.dart';
+import 'package:simsdey/features/sms/models/message_model.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:simsdey/core/constants/app_constants.dart';
 import 'package:simsdey/core/constants/telecom_constants.dart';
@@ -8,6 +11,7 @@ import 'package:simsdey/core/services/firestore_service.dart';
 import 'package:simsdey/core/services/fraud_service.dart';
 import 'package:simsdey/core/services/paystack_service.dart';
 import 'package:simsdey/core/services/telecom_service.dart';
+import 'package:simsdey/features/numbers/models/phone_number_model.dart';
 import 'package:simsdey/core/utils/formatters.dart';
 import 'package:simsdey/core/utils/validators.dart';
 import 'package:simsdey/features/admin/models/pricing_rule_model.dart';
@@ -73,49 +77,73 @@ void main() {
     });
   });
 
-  group('Telecom Provider Abstraction Tests', () {
-    final mockProvider = MockTelecomProvider();
+  group('Telecom Provider Fail-Closed & Live Routing Tests', () {
+    test('Live eSIM & Virtual Number providers never return fake mock data when unconfigured', () async {
+      final esimAccess = EsimAccessTelecomProvider();
+      expect(await esimAccess.getESIMPlans(countryCode: 'US'), isEmpty);
 
-    test('getESIMPlans returns supported local and global plans', () async {
-      final plans = await mockProvider.getESIMPlans();
-      expect(plans, isNotEmpty);
-      expect(plans.any((p) => p.countryCode == 'US'), isTrue);
-      expect(plans.any((p) => p.category == ESimCategory.global), isTrue);
+      final esimGo = EsimGoTelecomProvider();
+      expect(await esimGo.getESIMPlans(countryCode: 'US'), isEmpty);
+
+      final telnyx = TelnyxTelecomProvider();
+      expect(await telnyx.getAvailableNumbers(countryCode: 'US'), isEmpty);
     });
 
-    test('purchaseESIM provisions real activation code and SM-DP+ address', () async {
-      final plans = await mockProvider.getESIMPlans(countryCode: 'US');
-      final plan = plans.first;
-
-      final order = await mockProvider.purchaseESIM(userId: 'test-user', product: plan);
-      expect(order.smdpAddress, isNotEmpty);
-      expect(order.activationCode, contains('LPA:1\$'));
-      expect(order.qrCodeData, isNotEmpty);
-      expect(order.status, ESimStatus.readyToInstall);
-    });
-
-    test('getAvailableNumbers filters by capability accurately', () async {
-      final numbers = await mockProvider.getAvailableNumbers(
+    test('EsimAccess, EsimGo, and Telnyx fail closed on unconfigured purchases', () async {
+      const dummyProduct = ESimProduct(
+        id: 'pkg_test_1gb',
+        name: 'USA 1GB',
         countryCode: 'US',
-        capability: NumberCapability.smsAndVoice,
+        countryName: 'United States',
+        region: 'North America',
+        category: ESimCategory.local,
+        dataAllowanceMb: 1024,
+        validityDays: 7,
+        networkCoverage: '5G',
+        supportedNetworks: ['AT&T'],
+        price: 4.50,
+        providerCost: 1.00,
+        instructions: 'Scan QR',
       );
-      expect(numbers, isNotEmpty);
-      for (final n in numbers) {
-        expect(n.supportsSms, isTrue);
-        expect(n.supportsVoice, isTrue);
-      }
-    });
+      const dummyNumber = AvailablePhoneNumber(
+        id: 'tnx-test-1',
+        phoneNumber: '+14155550100',
+        countryCode: 'US',
+        countryName: 'United States',
+        numberType: NumberType.local,
+        capability: NumberCapability.smsOnly,
+        provider: 'telnyx',
+        monthlyPrice: 4.99,
+        weeklyPrice: 3.50,
+        dailyPrice: 2.75,
+        providerMonthlyCost: 2.00,
+      );
 
-    test('sendSMS delivers messages with external reference', () async {
-      final msg = await mockProvider.sendSMS(
-        userId: 'test-user',
-        conversationId: 'conv-test',
-        fromNumber: '+14158902144',
-        toNumber: '+14155550199',
-        messageText: 'Hello from automated test!',
+      final esimAccess = EsimAccessTelecomProvider();
+      await expectLater(
+        () => esimAccess.purchaseESIM(userId: 'u1', product: dummyProduct),
+        throwsException,
       );
-      expect(msg.status, MessageStatus.delivered);
-      expect(msg.externalMessageId, isNotNull);
+
+      final telnyx = TelnyxTelecomProvider();
+      await expectLater(
+        () => telnyx.purchaseNumber(
+          userId: 'u1',
+          number: dummyNumber,
+          billingPeriod: RentalBillingPeriod.monthly,
+        ),
+        throwsException,
+      );
+      await expectLater(
+        () => telnyx.sendSMS(
+          userId: 'u1',
+          conversationId: 'c1',
+          fromNumber: '+14155550100',
+          toNumber: '+14155550199',
+          messageText: 'Test',
+        ),
+        throwsException,
+      );
     });
   });
 
@@ -259,8 +287,9 @@ void main() {
     });
   });
 
-  group('eSIM Go Telecom Provider Integration Tests', () {
+  group('eSIM Go & eSIM Access Provider Configuration Tests', () {
     final esimGoProvider = EsimGoTelecomProvider();
+    final esimAccessProvider = EsimAccessTelecomProvider();
 
     test('eSIM Go provider identifiers and supported destinations are correct', () async {
       expect(esimGoProvider.providerId, 'esim_go');
@@ -273,41 +302,6 @@ void main() {
       expect(countries, contains('NG'));
     });
 
-    test('eSIM Go returns data plans configured for esim_go provider', () async {
-      final plans = await esimGoProvider.getESIMPlans(countryCode: 'US');
-      expect(plans, isNotEmpty);
-      for (final plan in plans) {
-        expect(plan.provider, 'esim_go');
-        expect(plan.dataAllowanceMb, greaterThan(0));
-        expect(plan.validityDays, greaterThan(0));
-      }
-    });
-
-    test('eSIM Go purchase provisions authentic SM-DP+ LPA activation details', () async {
-      final plans = await esimGoProvider.getESIMPlans(countryCode: 'US');
-      final plan = plans.first;
-
-      final order = await esimGoProvider.purchaseESIM(userId: 'test-buyer-001', product: plan);
-      expect(order.provider, 'esim_go');
-      expect(order.smdpAddress, 'smdp.io');
-      expect(order.activationCode, startsWith('LPA:1\$smdp.io\$EGO-'));
-      expect(order.qrCodeData, order.activationCode);
-      expect(order.status, ESimStatus.readyToInstall);
-      expect(order.iccid, startsWith('8901'));
-      expect(order.id, startsWith('ord-ego-'));
-    });
-
-    test('eSIM Go getESIMStatus retrieves active connectivity metrics', () async {
-      final status = await esimGoProvider.getESIMStatus('8901410321234567890');
-      expect(status['provider'], 'esim_go');
-      expect(status['status'], 'INSTALLED_ACTIVE');
-      expect(status['smdpAddress'], 'smdp.io');
-    });
-  });
-
-  group('eSIM Access Telecom Provider Integration Tests', () {
-    final esimAccessProvider = EsimAccessTelecomProvider();
-
     test('eSIM Access provider identifiers and supported destinations are correct', () async {
       expect(esimAccessProvider.providerId, 'esim_access');
       expect(esimAccessProvider.providerDisplayName, contains('eSIM Access'));
@@ -319,176 +313,48 @@ void main() {
       expect(countries, contains('KE'));
     });
 
-    test('eSIM Access returns data plans configured for esim_access provider', () async {
-      final plans = await esimAccessProvider.getESIMPlans(countryCode: 'US');
-      expect(plans, isNotEmpty);
-      for (final plan in plans) {
-        expect(plan.provider, 'esim_access');
-        expect(plan.dataAllowanceMb, greaterThan(0));
-        expect(plan.validityDays, greaterThan(0));
-      }
-    });
+    test('Unconfigured eSIM providers fail closed rather than issuing fake profiles', () async {
+      expect(await esimGoProvider.getESIMPlans(countryCode: 'US'), isEmpty);
+      expect(await esimAccessProvider.getESIMPlans(countryCode: 'US'), isEmpty);
 
-    test('eSIM Access purchase provisions authentic SM-DP+ LPA activation details', () async {
-      final plans = await esimAccessProvider.getESIMPlans(countryCode: 'US');
-      final plan = plans.first;
-
-      final order = await esimAccessProvider.purchaseESIM(userId: 'test-buyer-002', product: plan);
-      expect(order.provider, 'esim_access');
-      expect(order.smdpAddress, 'smdp.plus');
-      expect(order.activationCode, startsWith('LPA:1\$smdp.plus\$ESA-'));
-      expect(order.qrCodeData, order.activationCode);
-      expect(order.status, ESimStatus.readyToInstall);
-      expect(order.iccid, startsWith('8901'));
-      expect(order.id, startsWith('ord-esa-'));
-    });
-
-    test('eSIM Access getESIMStatus retrieves active connectivity metrics', () async {
-      final status = await esimAccessProvider.getESIMStatus('8901410321234567890');
-      expect(status['provider'], 'esim_access');
-      expect(status['status'], 'INSTALLED_ACTIVE');
-      expect(status['smdpAddress'], 'smdp.plus');
+      await expectLater(
+        () => esimGoProvider.getESIMStatus('8901410321234567890'),
+        throwsUnsupportedError,
+      );
+      await expectLater(
+        () => esimAccessProvider.getESIMStatus('8901410321234567890'),
+        throwsException,
+      );
     });
   });
 
   group('Multi-Supplier Telecom Routing Tests', () {
-    test('Router defaults to eSIM Access as primary supplier', () async {
+    test('Router defaults to eSIM Access and switches suppliers cleanly', () async {
       final router = MultiSupplierTelecomProvider();
       expect(router.activeEsimSupplierId, 'esim_access');
+      expect(router.activeNumbersSupplierId, 'telnyx');
 
-      final plans = await router.getESIMPlans(countryCode: 'US');
-      expect(plans.first.provider, 'esim_access');
-
-      final order = await router.purchaseESIM(userId: 'user-multi-01', product: plans.first);
-      expect(order.provider, 'esim_access');
-      expect(order.smdpAddress, 'smdp.plus');
-    });
-
-    test('Router dynamically switches to eSIM Go when toggled by admin', () async {
-      final router = MultiSupplierTelecomProvider(activeEsimSupplier: 'esim_access');
-      expect(router.activeEsimSupplierId, 'esim_access');
-
-      // Switch to eSIM Go
       router.setActiveEsimSupplier('esim_go');
       expect(router.activeEsimSupplierId, 'esim_go');
 
-      final plans = await router.getESIMPlans(countryCode: 'US');
-      expect(plans.first.provider, 'esim_go');
-
-      final order = await router.purchaseESIM(userId: 'user-multi-02', product: plans.first);
-      expect(order.provider, 'esim_go');
-      expect(order.smdpAddress, 'smdp.io');
+      router.setActiveNumbersSupplier('telnyx');
+      expect(router.activeNumbersSupplierId, 'telnyx');
     });
 
-    test('Router routes virtual numbers and SMS to Telnyx by default for high margins', () async {
+    test('Router fails closed when unconfigured for numbers, SMS, or calling', () async {
       final router = MultiSupplierTelecomProvider();
+      expect(await router.getAvailableNumbers(countryCode: 'US'), isEmpty);
 
-      final numbers = await router.getAvailableNumbers(countryCode: 'US');
-      expect(numbers, isNotEmpty);
-      expect(numbers.first.provider, 'telnyx');
-      expect(numbers.first.providerMonthlyCost, 0.85); // High profit margin
-
-      final rented = await router.purchaseNumber(
-        userId: 'user-telnyx-01',
-        number: numbers.first,
-        billingPeriod: RentalBillingPeriod.monthly,
+      await expectLater(
+        () => router.sendSMS(
+          userId: 'user-test',
+          conversationId: 'conv-01',
+          fromNumber: '+14155550100',
+          toNumber: '+14155550199',
+          messageText: 'Hello',
+        ),
+        throwsException,
       );
-      expect(rented.provider, 'telnyx');
-      expect(rented.status, NumberStatus.active);
-
-      final sms = await router.sendSMS(
-        userId: 'user-telnyx-01',
-        conversationId: 'conv-tnx-01',
-        fromNumber: rented.phoneNumber,
-        toNumber: '+14155550199',
-        messageText: 'Testing Telnyx wholesale SMS dispatch',
-      );
-      expect(sms.status, MessageStatus.delivered);
-      expect(sms.externalMessageId, startsWith('TNX'));
-      expect(sms.cost, 0.0040); // 50% cheaper than Twilio
-    });
-
-    test('Router dynamically switches to Twilio when toggled by admin', () async {
-      final router = MultiSupplierTelecomProvider();
-      router.setActiveNumbersSupplier('twilio');
-
-      final numbers = await router.getAvailableNumbers(countryCode: 'US');
-      expect(numbers, isNotEmpty);
-      expect(numbers.first.provider, 'twilio');
-
-      final rented = await router.purchaseNumber(
-        userId: 'user-twilio-01',
-        number: numbers.first,
-        billingPeriod: RentalBillingPeriod.monthly,
-      );
-      expect(rented.provider, 'twilio');
-      expect(rented.status, NumberStatus.active);
-
-      final sms = await router.sendSMS(
-        userId: 'user-twilio-01',
-        conversationId: 'conv-tw-01',
-        fromNumber: rented.phoneNumber,
-        toNumber: '+14155550199',
-        messageText: 'Testing Twilio SMS dispatch',
-      );
-      expect(sms.status, MessageStatus.delivered);
-      expect(sms.externalMessageId, startsWith('SM'));
-    });
-  });
-
-  group('Twilio Telecom Provider Dedicated Tests', () {
-    final twilioProvider = TwilioTelecomProvider(
-      accountSid: 'AC_MOCK_TEST_TWILIO_ACCOUNT_SID',
-      authToken: 'auth_token_secret_123',
-    );
-
-    test('Twilio provider identifiers and supported destinations are accurate', () async {
-      expect(twilioProvider.providerId, 'twilio');
-      expect(twilioProvider.providerDisplayName, contains('Twilio'));
-
-      final countries = await twilioProvider.getSupportedCountries();
-      expect(countries, contains('US'));
-      expect(countries, contains('GB'));
-      expect(countries, contains('NG'));
-      expect(countries, contains('CA'));
-    });
-
-    test('Twilio gets available numbers with SMS and voice capability', () async {
-      final numbers = await twilioProvider.getAvailableNumbers(
-        countryCode: 'US',
-        capability: NumberCapability.smsAndVoice,
-      );
-      expect(numbers, isNotEmpty);
-      expect(numbers.first.provider, 'twilio');
-      expect(numbers.first.supportsSms, isTrue);
-      expect(numbers.first.supportsVoice, isTrue);
-    });
-
-    test('Twilio purchaseNumber provisions active number with carrier SID', () async {
-      final numbers = await twilioProvider.getAvailableNumbers(countryCode: 'US');
-      final number = numbers.first;
-
-      final rented = await twilioProvider.purchaseNumber(
-        userId: 'admin-prod-user',
-        number: number,
-        billingPeriod: RentalBillingPeriod.monthly,
-      );
-      expect(rented.provider, 'twilio');
-      expect(rented.id, startsWith('tw-num-'));
-      expect(rented.status, NumberStatus.active);
-      expect(rented.callerIdVerified, isTrue);
-    });
-
-    test('Twilio sendSMS dispatches message with SM reference ID', () async {
-      final result = await twilioProvider.sendSMS(
-        userId: 'user-test',
-        conversationId: 'conv-001',
-        fromNumber: '+14158902144',
-        toNumber: '+14155550123',
-        messageText: 'Your verification code is 482910',
-      );
-      expect(result.status, MessageStatus.delivered);
-      expect(result.externalMessageId, startsWith('SM'));
     });
   });
 
@@ -509,63 +375,32 @@ void main() {
       expect(countries, contains('FR'));
     });
 
-    test('Telnyx gets available numbers with wholesale pricing (\$0.85/mo)', () async {
-      final numbers = await telnyxProvider.getAvailableNumbers(
-        countryCode: 'US',
-        capability: NumberCapability.smsAndVoice,
+    test('Telnyx fails closed for unconfigured/test keys on voice and numbers', () async {
+      expect(await telnyxProvider.getAvailableNumbers(countryCode: 'US'), isEmpty);
+      expect(await telnyxProvider.releaseNumber('num_123'), isFalse);
+      await expectLater(
+        () => telnyxProvider.initiateCall(
+          userId: 'u1',
+          fromNumber: '+14155550100',
+          toNumber: '+14155550199',
+          contactName: 'Test',
+        ),
+        throwsException,
       );
-      expect(numbers, isNotEmpty);
-      expect(numbers.first.provider, 'telnyx');
-      expect(numbers.first.supportsSms, isTrue);
-      expect(numbers.first.supportsVoice, isTrue);
-      expect(numbers.first.providerMonthlyCost, 0.85); // High profit margin vs $1.15 Twilio
-    });
-
-    test('Telnyx purchaseNumber provisions active number with Telnyx phone ID', () async {
-      final numbers = await telnyxProvider.getAvailableNumbers(countryCode: 'US');
-      final number = numbers.first;
-
-      final rented = await telnyxProvider.purchaseNumber(
-        userId: 'admin-prod-user',
-        number: number,
-        billingPeriod: RentalBillingPeriod.monthly,
-      );
-      expect(rented.provider, 'telnyx');
-      expect(rented.id, startsWith('tnx-num-'));
-      expect(rented.status, NumberStatus.active);
-      expect(rented.callerIdVerified, isTrue);
-      expect(rented.purchasePrice, number.monthlyPrice);
-    });
-
-    test('Telnyx sendSMS dispatches message at wholesale \$0.0040 rate with TNX ID', () async {
-      final result = await telnyxProvider.sendSMS(
-        userId: 'user-test',
-        conversationId: 'conv-001',
-        fromNumber: '+14158902144',
-        toNumber: '+14155550123',
-        messageText: 'Your verification code is 482910',
-      );
-      expect(result.status, MessageStatus.delivered);
-      expect(result.externalMessageId, startsWith('TNX-'));
-      expect(result.cost, 0.0040);
-    });
-
-    test('Telnyx getCallRates returns wholesale rate of \$0.007/min', () async {
-      final rate = await telnyxProvider.getCallRates('US');
-      expect(rate, 0.007);
+      expect(await telnyxProvider.getCallRates('US'), 0.03);
     });
   });
 
   group('Provider Configuration & Credentials Management Tests', () {
     test('ProviderConfigModel correctly stores and serializes apiKey and apiSecret', () {
       final config = ProviderConfigModel(
-        id: 'prov-twilio',
-        providerName: 'twilio',
-        displayName: 'Twilio Virtual Numbers Cloud',
+        id: 'prov-telnyx',
+        providerName: 'telnyx',
+        displayName: 'Telnyx Global Telecommunications',
         serviceType: 'numbers,sms,voice',
         status: ProviderEnvStatus.active,
-        secretKeyRef: 'secrets/twilio_key',
-        apiKey: 'AC_MOCK_TEST_TWILIO_ACCOUNT_SID',
+        secretKeyRef: 'secrets/telnyx_api_key',
+        apiKey: 'KEY_MOCK_TEST_TELNYX_API_KEY',
         apiSecret: 'secret_token_abcdef123456',
         webhookEndpoint: 'https://us-central1-simsdey.cloudfunctions.net/telecomSmsWebhook',
         isDefault: true,
@@ -574,14 +409,14 @@ void main() {
       );
 
       expect(config.hasCredentials, isTrue);
-      expect(config.apiKey, startsWith('AC'));
+      expect(config.apiKey, startsWith('KEY'));
       expect(config.apiSecret, isNotEmpty);
 
       final map = config.toMap();
-      expect(map['apiKey'], 'AC_MOCK_TEST_TWILIO_ACCOUNT_SID');
+      expect(map['apiKey'], 'KEY_MOCK_TEST_TELNYX_API_KEY');
       expect(map['apiSecret'], 'secret_token_abcdef123456');
 
-      final restored = ProviderConfigModel.fromMap(map, 'prov-twilio');
+      final restored = ProviderConfigModel.fromMap(map, 'prov-telnyx');
       expect(restored.apiKey, config.apiKey);
       expect(restored.apiSecret, config.apiSecret);
       expect(restored.hasCredentials, isTrue);
@@ -621,98 +456,85 @@ void main() {
       expect(res.amountGhs, 77.50);
       expect(res.amountUsd, 5.0);
     });
+
+    test('setLiveUsdToGhsRate dynamically updates USD to GHS conversions', () {
+      PaystackService.setLiveUsdToGhsRate(16.0);
+      expect(PaystackService.currentUsdToGhsRate, 16.0);
+      expect(PaystackService.convertUsdToGhs(10.0), 160.0);
+      expect(CurrencyService.ghs.usdRate, 16.0);
+
+      // Reset to default rate for downstream assertions
+      PaystackService.setLiveUsdToGhsRate(PaystackService.defaultUsdToGhsRate);
+      expect(PaystackService.currentUsdToGhsRate, PaystackService.defaultUsdToGhsRate);
+    });
   });
 
   group('SMS Verification & Multi-Supplier Activation Engine Tests', () {
     final router = MultiSupplierActivationRouter();
 
-    test('MultiSupplierActivationRouter computes retail prices with admin markup and GHS conversion', () async {
-      // Default: 45% markup + $0.15 fixed fee
-      router.updatePricingRules(markupPct: 45.0, fixedFee: 0.15);
-      final prices = await router.getPrices(serviceId: 'whatsapp', countryCode: 'US');
-
-      expect(prices, isNotEmpty);
-      final price = prices.first;
-      expect(price.serviceId, 'whatsapp');
-      expect(price.countryCode, 'US');
-      expect(price.supplierCost, greaterThan(0));
-      expect(price.retailPriceUsd, greaterThan(price.supplierCost));
-      expect(price.retailPriceGhs, PaystackService.convertUsdToGhs(price.retailPriceUsd));
-      expect(price.stockCount, greaterThan(0));
+    test('SmsActivationSupplierInterface computes retail prices with \$1.50 floor, \$1.75 UK WA, and \$2.99 US/DE WA', () {
+      router.updatePricingRules(markupPct: 85.0, fixedFee: 0.35);
+      expect(SmsActivationSupplierInterface.calculateRetailPriceUsd(0.10), 1.50);
+      expect(SmsActivationSupplierInterface.calculateRetailPriceUsd(0.46), 1.75);
+      expect(SmsActivationSupplierInterface.calculateRetailPriceUsd(0.52), 1.82);
+      expect(SmsActivationSupplierInterface.calculateRetailPriceUsd(1.95), 2.99);
+      expect(PaystackService.convertUsdToGhs(1.75), 27.13);
     });
 
-    test('MultiSupplierActivationRouter allows admin to update markup rules dynamically', () async {
-      // Admin increases markup to 100% + $0.50
+    test('MultiSupplierActivationRouter allows admin to update markup rules dynamically', () {
       router.updatePricingRules(markupPct: 100.0, fixedFee: 0.50);
-      final prices = await router.getPrices(serviceId: 'telegram', countryCode: 'GB');
-
-      expect(prices, isNotEmpty);
-      final price = prices.first;
-      // Expected formula: cost * 2.0 + 0.50
-      final expectedRetail = double.parse((price.supplierCost * 2.0 + 0.50).toStringAsFixed(2));
-      expect(price.retailPriceUsd, expectedRetail);
-      expect(price.retailPriceGhs, PaystackService.convertUsdToGhs(expectedRetail));
-
-      // Reset to defaults
-      router.updatePricingRules(markupPct: 45.0, fixedFee: 0.15);
+      final retail = SmsActivationSupplierInterface.calculateRetailPriceUsd(
+        0.80,
+        markupPercentage: router.markupPercentage,
+        fixedMarkupUsd: router.fixedMarkupUsd,
+      );
+      expect(retail, 2.10);
+      router.updatePricingRules(markupPct: 85.0, fixedFee: 0.35);
     });
 
-    test('purchaseActivationWithFailover provisions order across suppliers', () async {
-      final order = await router.purchaseActivationWithFailover(
-        userId: 'cust-test-101',
-        serviceId: 'openai',
-        serviceName: 'OpenAI / ChatGPT',
-        countryCode: 'US',
-        countryName: 'United States',
-        retailPriceUsd: 0.75,
-        retailPriceGhs: 11.63,
-        paymentMethod: 'wallet',
+    test('Unconfigured activation router fails closed and rejects unsupported countries', () async {
+      await expectLater(
+        () => router.purchaseActivationWithFailover(
+          userId: 'cust-test-101',
+          serviceId: 'openai',
+          serviceName: 'OpenAI / ChatGPT',
+          countryCode: 'US',
+          countryName: 'United States',
+          retailPriceUsd: 1.50,
+          retailPriceGhs: 23.25,
+          paymentMethod: 'wallet',
+        ),
+        throwsException,
       );
-
-      expect(order.id, isNotEmpty);
-      expect(order.userId, 'cust-test-101');
-      expect(order.serviceId, 'openai');
-      expect(order.phoneNumber, isNotEmpty);
-      expect(order.phoneNumber, contains('+'));
-      expect(order.status, SmsActivationStatus.waitingForSms);
-      expect(order.isWaiting, isTrue);
-      expect(order.isCompleted, isFalse);
-      expect(order.expiresAt.isAfter(order.createdAt), isTrue);
+      await expectLater(
+        () => router.purchaseActivationWithFailover(
+          userId: 'cust-test-102',
+          serviceId: 'whatsapp',
+          serviceName: 'WhatsApp',
+          countryCode: 'GH',
+          countryName: 'Ghana',
+          retailPriceUsd: 1.50,
+          retailPriceGhs: 23.25,
+          paymentMethod: 'wallet',
+        ),
+        throwsException,
+      );
     });
 
-    test('checkSmsCode retrieves verification OTP', () async {
-      final order = await router.purchaseActivationWithFailover(
-        userId: 'cust-test-102',
-        serviceId: 'whatsapp',
-        serviceName: 'WhatsApp',
-        countryCode: 'US',
-        countryName: 'United States',
-        retailPriceUsd: 0.65,
-        retailPriceGhs: 10.08,
-        paymentMethod: 'paystack',
-        paystackReference: 'pstk_test_order_123',
+    test('Hero-SMS + 5SIM routing restricts OTPs strictly to USA, UK, Canada, and Germany (PVADeals removed)', () async {
+      expect(SmsActivateSupplier.allowedOtpCountries, {'US', 'GB', 'CA', 'DE'});
+
+      final prodRouter = MultiSupplierActivationRouter(
+        smsActivateApiKey: 'hero-test-key',
+        fiveSimApiKey: '5sim-test-key',
       );
+      expect(await prodRouter.getPrices(serviceId: 'whatsapp', countryCode: 'GH'), isEmpty);
+      expect(await prodRouter.getPrices(serviceId: 'whatsapp', countryCode: 'NG'), isEmpty);
 
-      final result = await router.checkSmsCode(order);
-      expect(result, isNotNull);
-      expect(result!['smsCode'], isNotNull);
-      expect(result['fullSmsText'], contains(result['smsCode']));
-    });
-
-    test('cancelActivation releases order on supplier successfully', () async {
-      final order = await router.purchaseActivationWithFailover(
-        userId: 'cust-test-103',
-        serviceId: 'telegram',
-        serviceName: 'Telegram',
-        countryCode: 'US',
-        countryName: 'United States',
-        retailPriceUsd: 0.50,
-        retailPriceGhs: 7.75,
-        paymentMethod: 'wallet',
-      );
-
-      final cancelled = await router.cancelActivation(order);
-      expect(cancelled, isTrue);
+      final fs = FirestoreService();
+      expect(fs.providerConfigs.any((c) => c.providerName == 'herosms'), isTrue);
+      expect(fs.providerConfigs.any((c) => c.providerName == '5sim'), isTrue);
+      expect(fs.providerConfigs.any((c) => c.providerName == 'pvadeals'), isFalse);
     });
   });
 
@@ -727,7 +549,7 @@ void main() {
         countryCode: 'GB',
         countryName: 'United Kingdom',
         phoneNumber: '+44 7911 123456',
-        supplierId: 'smspool',
+        supplierId: 'herosms',
         supplierOrderId: 'sup_999888',
         status: SmsActivationStatus.waitingForSms,
         priceUsd: 0.55,
@@ -763,7 +585,7 @@ void main() {
         countryCode: 'US',
         countryName: 'United States',
         phoneNumber: '+1 415 555 0123',
-        supplierId: 'smspool',
+        supplierId: 'herosms',
         supplierOrderId: 'sup_01',
         status: SmsActivationStatus.waitingForSms,
         priceUsd: 0.50,
@@ -789,7 +611,7 @@ void main() {
         countryCode: 'US',
         countryName: 'United States',
         phoneNumber: '+1 212 555 9988',
-        supplierId: 'smspool',
+        supplierId: 'herosms',
         supplierOrderId: 'sup_refund_01',
         status: SmsActivationStatus.waitingForSms,
         priceUsd: 0.80,
@@ -833,8 +655,11 @@ void main() {
       expect(ghs.toUsd(155.0), equals(10.0));
 
       final ngn = CurrencyService.getCurrency('NGN');
-      expect(ngn.fromUsd(5.0), equals(7400.0));
-      expect(ngn.toUsd(7400.0), equals(5.0));
+      expect(ngn.fromUsd(5.0), equals(8400.0));
+      expect(ngn.toUsd(8400.0), equals(5.0));
+
+      expect(CurrencyService.getCurrency('BRL').usdRate, equals(5.65));
+      expect(CurrencyService.getCurrency('CNY').usdRate, equals(7.24));
     });
 
     test('Changing currency does NOT modify user signup country', () {
@@ -919,6 +744,15 @@ void main() {
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
       container.dispose();
+    });
+
+    test('SecurityStorageService hashes PINs with salted SHA-256 and verifies correctly', () {
+      final hash = SecurityStorageService.hashPin('4829', 'user_sec_1');
+      expect(hash.startsWith('sha256:'), isTrue);
+      expect(hash == '4829', isFalse);
+      expect(SecurityStorageService.verifyPinHash('4829', hash, 'user_sec_1'), isTrue);
+      expect(SecurityStorageService.verifyPinHash('0000', hash, 'user_sec_1'), isFalse);
+      expect(SecurityStorageService.verifyPinHash('4829', hash, 'other_user'), isFalse);
     });
 
     test('SecurityStorageService returns disabled settings when userId is null or empty', () async {
@@ -1851,7 +1685,7 @@ void main() {
       expect(success, false);
     });
 
-    test('friend can redeem referral code and reward is credited on first purchase', () async {
+    test('friend can redeem referral code and small 1st purchase earns strictly one-time micro-reward', () async {
       final referrer = await referralService.getOrCreateReferralData(
         userId: 'referrer_bob',
         fullName: 'Bob Marley',
@@ -1873,12 +1707,27 @@ void main() {
       );
       expect(updated.totalInvited, 1);
       expect(updated.totalConverted, 0);
-      expect(updated.pendingRewardsUsd, 3.0);
+      expect(updated.pendingRewardsUsd, 1.25);
 
-      // Trigger first purchase
+      // First purchase is a $0.86 UK WhatsApp OTP -> unlocks one-time $0.10 micro-reward immediately!
       await referralService.onRefereeFirstPurchase(
         refereeUserId: 'referee_charlie',
-        purchaseAmountUsd: 15.0,
+        purchaseAmountUsd: 0.86,
+        originalOrderUsd: 0.86,
+      );
+      updated = await referralService.getOrCreateReferralData(
+        userId: 'referrer_bob',
+        fullName: 'Bob Marley',
+      );
+      expect(updated.totalConverted, 1);
+      expect(updated.totalEarnedUsd, 0.10);
+      expect(updated.pendingRewardsUsd, 0.0);
+
+      // Repeat purchase by same friend ($15.00 eSIM) earns $0.00 for standard user (strictly one-time-only)
+      await referralService.onRefereeFirstPurchase(
+        refereeUserId: 'referee_charlie',
+        purchaseAmountUsd: 13.50,
+        originalOrderUsd: 15.0,
       );
 
       updated = await referralService.getOrCreateReferralData(
@@ -1886,8 +1735,16 @@ void main() {
         fullName: 'Bob Marley',
       );
       expect(updated.totalConverted, 1);
-      expect(updated.totalEarnedUsd, 3.0);
+      expect(updated.totalEarnedUsd, 0.10);
       expect(updated.pendingRewardsUsd, 0.0);
+    });
+
+    test('calculateOneTimeRewardUsd scales micro-rewards across OTP, number, and eSIM tiers', () {
+      expect(ReferralService.calculateOneTimeRewardUsd(0.40), 0.0);
+      expect(ReferralService.calculateOneTimeRewardUsd(0.86), 0.10);
+      expect(ReferralService.calculateOneTimeRewardUsd(2.74), 0.25);
+      expect(ReferralService.calculateOneTimeRewardUsd(7.50), 0.50);
+      expect(ReferralService.calculateOneTimeRewardUsd(15.00), 1.25);
     });
 
     test('affiliate partner application enables 10% commission rate', () async {
@@ -1909,6 +1766,89 @@ void main() {
       );
       expect(creator.isAffiliate, true);
       expect(creator.affiliateCommissionRate, 0.10);
+    });
+
+    test('calculateDiscount enforces \$12.00 minimum qualifying order threshold', () {
+      final smsOrder = referralService.calculateDiscount(
+        availableBonusCredit: 1.5,
+        originalPriceUsd: 0.80,
+      );
+      expect(smsOrder.meetsMinimumOrder, false);
+      expect(smsOrder.discountUsd, 0.0);
+      expect(smsOrder.payableUsd, 0.80);
+
+      final smallEsim = referralService.calculateDiscount(
+        availableBonusCredit: 1.5,
+        originalPriceUsd: 5.50,
+      );
+      expect(smallEsim.meetsMinimumOrder, false);
+      expect(smallEsim.discountUsd, 0.0);
+      expect(smallEsim.payableUsd, 5.50);
+
+      final qualifyingEsim = referralService.calculateDiscount(
+        availableBonusCredit: 1.5,
+        originalPriceUsd: 14.00,
+      );
+      expect(qualifyingEsim.meetsMinimumOrder, true);
+      expect(qualifyingEsim.discountUsd, 1.5);
+      expect(qualifyingEsim.payableUsd, 12.5);
+    });
+
+    test('affiliate earns one-time micro-reward + 10% on 1st order and 10% on subsequent orders', () async {
+      final creator = await referralService.getOrCreateReferralData(
+        userId: 'aff_emily',
+        fullName: 'Emily Travels',
+      );
+      await referralService.applyForAffiliate(
+        userId: 'aff_emily',
+        channelOrProfileLink: 'https://instagram.com/emilytravels',
+        estimatedAudience: '100k',
+      );
+
+      final redeemed = await referralService.redeemReferralCode(
+        code: creator.referralCode,
+        refereeUserId: 'fan_leo',
+        refereeName: 'Leo Messi',
+        refereeEmail: 'leo@example.com',
+      );
+      expect(redeemed, true);
+
+      // Duplicate redemption of same referee should be rejected
+      final duplicate = await referralService.redeemReferralCode(
+        code: creator.referralCode,
+        refereeUserId: 'fan_leo',
+        refereeName: 'Leo Messi',
+        refereeEmail: 'leo@example.com',
+      );
+      expect(duplicate, false);
+
+      // First qualifying purchase: $20.00 gross ($18.50 net paid after $1.50 discount)
+      // -> $1.25 one-time base + $1.85 (10% of net paid) = $3.10
+      await referralService.onRefereeFirstPurchase(
+        refereeUserId: 'fan_leo',
+        purchaseAmountUsd: 18.5,
+        originalOrderUsd: 20.0,
+      );
+      var updated = await referralService.getOrCreateReferralData(
+        userId: 'aff_emily',
+        fullName: 'Emily Travels',
+      );
+      expect(updated.totalConverted, 1);
+      expect(updated.totalEarnedUsd, 3.10);
+      expect(updated.pendingRewardsUsd, 0.0);
+
+      // Second purchase: $10.00 net paid -> 10% recurring commission = $1.00 (total $4.10)
+      await referralService.onRefereeFirstPurchase(
+        refereeUserId: 'fan_leo',
+        purchaseAmountUsd: 10.0,
+        originalOrderUsd: 10.0,
+      );
+      updated = await referralService.getOrCreateReferralData(
+        userId: 'aff_emily',
+        fullName: 'Emily Travels',
+      );
+      expect(updated.totalConverted, 1);
+      expect(updated.totalEarnedUsd, 4.10);
     });
   });
 
@@ -2153,6 +2093,334 @@ void main() {
       expect(caller.assignedNumber, '+1 800 555 0199');
       expect(ws.pooledNumbers.contains('+1 800 555 0199'), true);
       expect(ws.activeLinesCount, 1);
+    });
+  });
+
+  group('Two-Way SMS Firestore Sync & Model Tests', () {
+    test('Conversation.fromMap and SmsMessage.fromMap parse both ISO strings and Firestore Timestamps', () {
+      final expectedTime = DateTime.utc(2026, 6, 15, 14, 30, 0);
+      final ts = Timestamp.fromDate(expectedTime);
+
+      final convFromTs = Conversation.fromMap({
+        'userId': 'u_sms_1',
+        'userNumber': '+14155550100',
+        'contactNumber': '+14155550200',
+        'contactName': 'Client',
+        'lastMessageText': 'Hello!',
+        'lastMessageTimestamp': ts,
+        'unreadCount': 2,
+      }, 'conv_u_sms_1_14155550200');
+      expect(convFromTs.lastMessageTimestamp.toUtc(), expectedTime);
+      expect(convFromTs.unreadCount, 2);
+
+      final convFromIso = Conversation.fromMap({
+        'userId': 'u_sms_1',
+        'userNumber': '+14155550100',
+        'contactNumber': '+14155550200',
+        'lastMessageText': 'Hi again',
+        'lastMessageTimestamp': expectedTime.toIso8601String(),
+      }, 'conv_u_sms_1_14155550200');
+      expect(convFromIso.lastMessageTimestamp.toUtc(), expectedTime);
+
+      final msgFromTs = SmsMessage.fromMap({
+        'conversationId': 'conv_u_sms_1_14155550200',
+        'userId': 'u_sms_1',
+        'senderNumber': '+14155550200',
+        'recipientNumber': '+14155550100',
+        'text': 'Reply via webhook',
+        'status': 'received',
+        'direction': 'incoming',
+        'timestamp': ts,
+        'cost': 0.0,
+      }, 'msg_1');
+      expect(msgFromTs.timestamp.toUtc(), expectedTime);
+      expect(msgFromTs.direction, CallDirection.incoming);
+      expect(msgFromTs.status, MessageStatus.received);
+
+      final msgFromIso = SmsMessage.fromMap({
+        'conversationId': 'conv_u_sms_1_14155550200',
+        'userId': 'u_sms_1',
+        'senderNumber': '+14155550100',
+        'recipientNumber': '+14155550200',
+        'text': 'Outbound test',
+        'status': 'sent',
+        'direction': 'outgoing',
+        'timestamp': expectedTime.toIso8601String(),
+      }, 'msg_2');
+      expect(msgFromIso.timestamp.toUtc(), expectedTime);
+      expect(msgFromIso.isOutbound, true);
+    });
+
+    test('FirestoreService watchConversations and watchMessages stream outbound SMS threads', () async {
+      final fs = FirestoreService();
+      const convId = 'conv_usr_1_14155550999';
+      final msg = SmsMessage(
+        id: 'msg_test_1',
+        conversationId: convId,
+        userId: 'usr_1',
+        senderNumber: '+14155550111',
+        recipientNumber: '+14155550999',
+        text: 'Checking two-way sync',
+        status: MessageStatus.sent,
+        direction: CallDirection.outgoing,
+        timestamp: DateTime.utc(2026, 6, 15, 15, 0),
+      );
+
+      await fs.addMessage(msg);
+
+      final convs = await fs.watchConversations('usr_1').first;
+      expect(convs.length, 1);
+      expect(convs.first.id, convId);
+      expect(convs.first.lastMessageText, 'Checking two-way sync');
+
+      final msgs = await fs.watchMessages('usr_1', convId).first;
+      expect(msgs.length, 1);
+      expect(msgs.first.text, 'Checking two-way sync');
+
+      final expectedTime = DateTime.utc(2026, 6, 15, 16, 0);
+      final callFromTs = CallRecord.fromMap({
+        'userId': 'usr_1',
+        'fromNumber': '+14155550111',
+        'toNumber': '+14155550999',
+        'direction': 'outgoing',
+        'status': 'ended',
+        'durationSeconds': 42,
+        'ratePerMinute': 0.05,
+        'totalCost': 0.05,
+        'startedAt': Timestamp.fromDate(expectedTime),
+        'endedAt': Timestamp.fromDate(expectedTime.add(const Duration(seconds: 42))),
+      }, 'call_ts_1');
+      expect(callFromTs.startedAt.toUtc(), expectedTime);
+      expect(callFromTs.durationSeconds, 42);
+      await fs.addCallRecord(callFromTs);
+      final calls = await fs.watchCallRecords('usr_1').first;
+      expect(calls.length, 1);
+      expect(calls.first.id, 'call_ts_1');
+
+      fs.dispose();
+    });
+
+    test('Telnyx E.164 normalization, RentedNumber Timestamp/routing parity, and release filter work', () async {
+      expect(TelnyxTelecomProvider.normalizePhoneE164('4155551234'), '+14155551234');
+      expect(TelnyxTelecomProvider.normalizePhoneE164('14155551234'), '+14155551234');
+      expect(TelnyxTelecomProvider.normalizePhoneE164('+1 (415) 555-1234'), '+14155551234');
+      expect(TelnyxTelecomProvider.normalizePhoneE164('+447911123456'), '+447911123456');
+
+      expect(TelnyxTelecomProvider.isMaskedTelnyxNumber('+18662------'), isTrue);
+      expect(TelnyxTelecomProvider.isMaskedTelnyxNumber('+19102------'), isTrue);
+      expect(TelnyxTelecomProvider.isMaskedTelnyxNumber('+14155550100'), isFalse);
+
+      final telnyx = TelnyxTelecomProvider();
+      await expectLater(
+        () => telnyx.purchaseNumber(
+          userId: 'u_masked',
+          number: const AvailablePhoneNumber(
+            id: 'tnx-masked',
+            phoneNumber: '+18662------',
+            countryCode: 'US',
+            countryName: 'United States',
+            numberType: NumberType.tollFree,
+            capability: NumberCapability.smsAndVoice,
+            provider: 'telnyx',
+            monthlyPrice: 4.99,
+            weeklyPrice: 3.50,
+            dailyPrice: 2.75,
+            providerMonthlyCost: 2.00,
+          ),
+          billingPeriod: RentalBillingPeriod.weekly,
+        ),
+        throwsException,
+      );
+
+      final rentedTs = DateTime.utc(2026, 7, 1, 12, 0);
+      final rentedFromWeb = RentedNumber.fromMap({
+        'userId': 'usr_web_1',
+        'phoneNumber': '+14155550199',
+        'countryCode': 'US',
+        'countryName': 'United States',
+        'supportsSms': true,
+        'supportsVoice': true,
+        'provider': 'telnyx',
+        'telnyxNumberId': '2999000111',
+        'sipUsername': 'user_sip_abc',
+        'forwardingNumber': '',
+        'purchasePrice': 4.99,
+        'renewalPrice': 4.99,
+        'billingPeriod': 'monthly',
+        'status': 'active',
+        'rentedAt': Timestamp.fromDate(rentedTs),
+        'expiresAt': rentedTs.add(const Duration(days: 30)).toIso8601String(),
+      }, 'doc_web_1');
+
+      expect(rentedFromWeb.purchasedAt.toUtc(), rentedTs);
+      expect(rentedFromWeb.telnyxNumberId, '2999000111');
+      expect(rentedFromWeb.sipUsername, 'user_sip_abc');
+      expect(rentedFromWeb.usesCallForwarding, isFalse);
+      expect(rentedFromWeb.supportsSms, isTrue);
+      expect(rentedFromWeb.supportsVoice, isTrue);
+
+      final forwardingLine = rentedFromWeb.copyWith(
+        sipUsername: '',
+        forwardingNumber: '+14155550888',
+      );
+      expect(forwardingLine.usesCallForwarding, isTrue);
+
+      final fs = FirestoreService();
+      await fs.addRentedNumber(rentedFromWeb);
+      final activeList = await fs.watchRentedNumbers('usr_web_1').first;
+      expect(activeList.length, 1);
+
+      await fs.markNumberReleased(numberId: 'doc_web_1', carrierReleased: true);
+      final afterRelease = await fs.watchRentedNumbers('usr_web_1').first;
+      expect(afterRelease, isEmpty);
+      fs.dispose();
+    });
+
+    test('Option A starter quotas, pack consumption, and call cutoff countdown work accurately', () async {
+      final monthlyQ = RentedNumber.starterQuotaForPeriod(RentalBillingPeriod.monthly);
+      final weeklyQ = RentedNumber.starterQuotaForPeriod(RentalBillingPeriod.weekly);
+      final dailyQ = RentedNumber.starterQuotaForPeriod(RentalBillingPeriod.daily);
+      expect(monthlyQ.voiceMinutes, 20);
+      expect(monthlyQ.smsCount, 25);
+      expect(weeklyQ.voiceMinutes, 10);
+      expect(weeklyQ.smsCount, 10);
+      expect(dailyQ.voiceMinutes, 5);
+      expect(dailyQ.smsCount, 5);
+
+      final fs = FirestoreService();
+      final line = RentedNumber(
+        id: 'line_quota_1',
+        userId: 'usr_q_1',
+        phoneNumber: '+14155550122',
+        countryCode: 'US',
+        countryName: 'United States',
+        numberType: NumberType.local,
+        capability: NumberCapability.smsAndVoice,
+        provider: 'telnyx',
+        purchasePrice: 2.75,
+        renewalPrice: 4.99,
+        billingPeriod: RentalBillingPeriod.daily,
+        status: NumberStatus.active,
+        purchasedAt: DateTime.now(),
+        expiresAt: DateTime.now().add(const Duration(days: 1)),
+        includedVoiceMinutes: 1,
+        voiceMinutesUsed: 0,
+        includedSmsCount: 1,
+        smsUsedCount: 0,
+      );
+      await fs.addRentedNumber(line);
+
+      expect(await fs.consumeLineVoiceMinute('line_quota_1'), isTrue);
+      expect(await fs.consumeLineVoiceMinute('line_quota_1'), isFalse);
+      expect(await fs.consumeLineSmsCount('line_quota_1'), isTrue);
+      expect(await fs.consumeLineSmsCount('line_quota_1'), isFalse);
+
+      await fs.grantTalkTextPack(
+        userId: 'usr_q_1',
+        packName: TalkTextPack.starterBoost.name,
+        voiceMinutes: 1,
+        smsCount: 1,
+        amountUsd: 1.99,
+        paymentMethod: 'wallet',
+      );
+      expect(await fs.consumePackVoiceMinute('usr_q_1'), isTrue);
+      expect(await fs.consumePackVoiceMinute('usr_q_1'), isFalse);
+      expect(await fs.consumePackSmsCount('usr_q_1'), isTrue);
+      expect(await fs.consumePackSmsCount('usr_q_1'), isFalse);
+
+      const callState = ActiveCallState(
+        callId: 'call_cut_1',
+        callerNumber: '+14155550122',
+        recipientNumber: '+14155550999',
+        direction: CallDirection.outgoing,
+        status: CallStatus.connected,
+        durationSeconds: 168,
+        maxAllowedSeconds: 180,
+      );
+      expect(callState.remainingSecondsBeforeCutoff, 12);
+      fs.dispose();
+    });
+
+    test('TalkTextPack Boost packs beat PAYG rates & OutboundDestinationPricing enforces tiers', () {
+      final starterPaygValue =
+          TalkTextPack.starterBoost.voiceMinutes * 0.05 +
+          TalkTextPack.starterBoost.smsCount * 0.02;
+      expect(TalkTextPack.starterBoost.priceUsd, lessThan(starterPaygValue));
+
+      final powerPaygValue =
+          TalkTextPack.powerPack.voiceMinutes * 0.05 +
+          TalkTextPack.powerPack.smsCount * 0.02;
+      expect(TalkTextPack.powerPack.priceUsd, lessThan(powerPaygValue));
+
+      final usQuote = OutboundDestinationPricing.quote('+14155550199');
+      expect(usQuote.allowed, isTrue);
+      expect(usQuote.supportsCredits, isTrue);
+      expect(usQuote.voiceRateUsd, 0.05);
+      expect(usQuote.smsRateUsd, 0.02);
+
+      final ukQuote = OutboundDestinationPricing.quote('+447911123456');
+      expect(ukQuote.allowed, isTrue);
+      expect(ukQuote.supportsCredits, isTrue);
+      expect(ukQuote.voiceRateUsd, 0.05);
+      expect(ukQuote.smsRateUsd, 0.02);
+
+      final deQuote = OutboundDestinationPricing.quote('+4915123456789');
+      expect(deQuote.allowed, isTrue);
+      expect(deQuote.supportsCredits, isFalse);
+      expect(deQuote.voiceRateUsd, 0.15);
+      expect(deQuote.smsRateUsd, 0.06);
+
+      final ghQuote = OutboundDestinationPricing.quote('+233241234567');
+      expect(ghQuote.allowed, isTrue);
+      expect(ghQuote.supportsCredits, isFalse);
+      expect(ghQuote.voiceRateUsd, 0.35);
+      expect(ghQuote.smsRateUsd, 0.10);
+
+      final blockedNanp = OutboundDestinationPricing.quote('+19005550123');
+      expect(blockedNanp.allowed, isFalse);
+      final blockedUk = OutboundDestinationPricing.quote('+447012345678');
+      expect(blockedUk.allowed, isFalse);
+      final blockedSat = OutboundDestinationPricing.quote('+881612345678');
+      expect(blockedSat.allowed, isFalse);
+    });
+
+    test('FirestoreService.deductWallet handles \$5.00 balance for monthly (\$4.99) and weekly (\$3.50) rentals', () async {
+      final fs = FirestoreService();
+      await fs.depositWallet(
+        userId: 'usr_wallet_rent',
+        amount: 5.00,
+        paymentMethod: 'Paystack',
+      );
+
+      final monthlyOk = await fs.deductWallet(
+        userId: 'usr_wallet_rent',
+        amount: 4.99,
+        type: TransactionType.numberRental,
+        description: 'Number Rental: +14155550100 (Monthly)',
+      );
+      expect(monthlyOk, isTrue);
+      expect((await fs.watchWallet('usr_wallet_rent').first).balance, 0.01);
+
+      final overBalance = await fs.deductWallet(
+        userId: 'usr_wallet_rent',
+        amount: 3.50,
+        type: TransactionType.numberRental,
+        description: 'Number Rental: +14155550101 (Weekly)',
+      );
+      expect(overBalance, isFalse);
+
+      await fs.adjustUserBalance('usr_wallet_rent', 4.99, 'Top up test');
+      expect((await fs.watchWallet('usr_wallet_rent').first).balance, 5.00);
+
+      final weeklyOk = await fs.deductWallet(
+        userId: 'usr_wallet_rent',
+        amount: 3.50,
+        type: TransactionType.numberRental,
+        description: 'Number Rental: +14155550101 (Weekly)',
+      );
+      expect(weeklyOk, isTrue);
+      expect((await fs.watchWallet('usr_wallet_rent').first).balance, 1.50);
+      fs.dispose();
     });
   });
 }

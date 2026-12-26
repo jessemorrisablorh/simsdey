@@ -6,7 +6,6 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/countries.dart';
 import '../../../core/constants/country_media.dart';
 import '../../../core/providers/currency_provider.dart';
-import '../../../core/services/app_providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/country_flag_avatar.dart';
@@ -16,6 +15,7 @@ import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/status_badge.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/esim_model.dart';
+import '../providers/esim_provider.dart';
 import 'esim_install_dialog.dart';
 import '../widgets/paystack_payment_sheet.dart';
 
@@ -29,38 +29,6 @@ class CountryEsimPlansScreen extends ConsumerStatefulWidget {
 }
 
 class _CountryEsimPlansScreenState extends ConsumerState<CountryEsimPlansScreen> {
-  List<ESimProduct>? _plans;
-  bool _isLoading = true;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchPlans();
-  }
-
-  Future<void> _fetchPlans() async {
-    try {
-      final telecom = ref.read(telecomServiceProvider);
-      final plans = await telecom.getESIMPlans(
-        countryCode: widget.country.code,
-      );
-      if (mounted) {
-        setState(() {
-          _plans = plans;
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e.toString();
-          _isLoading = false;
-        });
-      }
-    }
-  }
-
   void _handleBuy(ESimProduct plan) async {
     final user = ref.read(currentUserProvider);
     if (user != null && !user.isEmailVerified) {
@@ -240,6 +208,8 @@ class _CountryEsimPlansScreenState extends ConsumerState<CountryEsimPlansScreen>
       widget.country.code,
       countryName: widget.country.name,
     );
+    final plansAsync = ref.watch(countryEsimPlansProvider(widget.country.code));
+    final loadedPlans = plansAsync.value;
 
     return Scaffold(
       backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
@@ -283,7 +253,7 @@ class _CountryEsimPlansScreenState extends ConsumerState<CountryEsimPlansScreen>
                       ),
                     ],
                   ),
-                  if (_plans != null && _plans!.isNotEmpty)
+                  if (loadedPlans != null && loadedPlans.isNotEmpty)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
@@ -291,7 +261,7 @@ class _CountryEsimPlansScreenState extends ConsumerState<CountryEsimPlansScreen>
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        '${_plans!.length} plans',
+                        '${loadedPlans.length} plans',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -305,59 +275,85 @@ class _CountryEsimPlansScreenState extends ConsumerState<CountryEsimPlansScreen>
           ),
 
           // 3. PLANS CONTENT OR EMPTY STATE
-          if (_isLoading)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(strokeWidth: 2.5),
-                    SizedBox(height: 14),
-                    Text(
-                      'Loading available eSIM packages...',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.lightTextSecondary,
+          ...plansAsync.when(
+            loading: () => [
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircularProgressIndicator(strokeWidth: 2.5),
+                      SizedBox(height: 14),
+                      Text(
+                        'Loading available eSIM packages...',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.lightTextSecondary,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else if (_plans == null || _plans!.isEmpty || _error != null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-                  child: EmptyStateView(
-                    icon: Icons.sim_card_outlined,
-                    title: 'No eSIM found for ${widget.country.name}',
-                    message:
-                        'There are currently no active mobile data packages available in ${widget.country.name} (${widget.country.code}). Please explore another country or check back soon.',
-                    actionLabel: 'Select Another Country',
-                    onAction: () => context.pop(),
+                    ],
                   ),
                 ),
               ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              sliver: SliverList(
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) {
-                    final plan = _plans![index];
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _buildPlanCard(context, plan, isDark),
-                    );
-                  },
-                  childCount: _plans!.length,
+            ],
+            error: (err, _) => [
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                    child: EmptyStateView(
+                      icon: Icons.sim_card_outlined,
+                      title: 'Unable to load ${widget.country.name} eSIMs',
+                      message: 'Please check your connection and try again.',
+                      actionLabel: 'Retry',
+                      onAction: () => ref.invalidate(countryEsimPlansProvider(widget.country.code)),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
+            data: (plans) {
+              if (plans.isEmpty) {
+                return [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+                        child: EmptyStateView(
+                          icon: Icons.sim_card_outlined,
+                          title: 'No eSIM found for ${widget.country.name}',
+                          message:
+                              'There are currently no active mobile data packages available in ${widget.country.name} (${widget.country.code}). Please explore another country or check back soon.',
+                          actionLabel: 'Select Another Country',
+                          onAction: () => context.pop(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ];
+              }
+              return [
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final plan = plans[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: _buildPlanCard(context, plan, isDark),
+                        );
+                      },
+                      childCount: plans.length,
+                    ),
+                  ),
+                ),
+              ];
+            },
+          ),
 
           // Bottom spacing
           const SliverToBoxAdapter(

@@ -131,10 +131,10 @@ class _WithdrawKeypadScreenState extends ConsumerState<WithdrawKeypadScreen> {
       return;
     }
 
-    if (enteredUsd < 1.0) {
+    if (enteredUsd < 5.0) {
       setState(
         () => _errorMessage =
-            'Minimum withdrawal is \$1.00 USD (${currency.format(currency.fromUsd(1.0))}).',
+            'Minimum withdrawal is \$5.00 USD (${currency.format(currency.fromUsd(5.0))}).',
       );
       return;
     }

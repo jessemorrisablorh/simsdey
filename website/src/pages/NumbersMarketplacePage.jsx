@@ -17,28 +17,38 @@ import {
   CreditCard,
   Wallet,
   ShieldCheck,
-  ChevronDown
+  ChevronDown,
+  Trash2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase';
 import { useAuth } from '../context/AuthContext';
-import { fetchAvailableNumbersFromTelnyx, rentPhoneNumber } from '../services/telecomService';
+import {
+  fetchAvailableNumbersFromTelnyx,
+  precheckNumberPurchase,
+  rentPhoneNumber,
+  releaseRentedPhoneNumber,
+  TALK_TEXT_PACKS,
+  purchaseTalkTextPack
+} from '../services/telecomService';
 import { 
   convertUsdToGhs, 
   formatGhs, 
   initializePaystackCheckout, 
-  LIVE_PAYSTACK_PUBLIC_KEY 
+  LIVE_PAYSTACK_PUBLIC_KEY,
+  savePendingPaystackOrder
 } from '../services/paystackService';
 import { getActiveProviderConfig, subscribeToAppDownloadLinks } from '../services/providerConfigService';
+import { MIN_REFERRAL_ORDER_USD, WELCOME_BONUS_USD, calculateReferralDiscount } from '../services/referralService';
 import AuthModal from '../components/AuthModal';
 import { Link } from 'react-router-dom';
+import useIsMobileViewport from '../hooks/useIsMobileViewport';
+import MobileAppBar from '../components/mobile/MobileAppBar';
 
 const DESTINATION_COUNTRIES = [
   { code: 'US', name: 'United States', flag: '🇺🇸', prefix: '+1' },
-  { code: 'GB', name: 'United Kingdom', flag: '🇬🇧', prefix: '+44' },
   { code: 'CA', name: 'Canada', flag: '🇨🇦', prefix: '+1' },
-  { code: 'DE', name: 'Germany', flag: '🇩🇪', prefix: '+49' },
 ];
 
 const CAPABILITY_FILTERS = [
@@ -49,13 +59,16 @@ const CAPABILITY_FILTERS = [
 ];
 
 export default function NumbersMarketplacePage() {
-  const { currentUser, walletBalance, formatPrice } = useAuth();
-  const [activeTab, setActiveTab] = useState('rented'); // 'rented' or 'catalog'
+  const isMobile = useIsMobileViewport();
+  const { currentUser, userProfile, walletBalance, formatPrice, providerConfigsVersion } = useAuth();
+  const [activeTab, setActiveTab] = useState('catalog'); // Default to Browse Virtual Numbers so guests see live numbers immediately
   const [userNumbers, setUserNumbers] = useState([]);
   const [selectedCountry, setSelectedCountry] = useState(DESTINATION_COUNTRIES[0]);
   const [selectedCapability, setSelectedCapability] = useState('all');
   const [availableNumbers, setAvailableNumbers] = useState([]);
   const [isLoadingAvailable, setIsLoadingAvailable] = useState(false);
+  const [numbersError, setNumbersError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
   
   // Pricing & Checkout modal state
   const [selectedNumberToRent, setSelectedNumberToRent] = useState(null);
@@ -74,6 +87,14 @@ export default function NumbersMarketplacePage() {
   const [appModalOpen, setAppModalOpen] = useState(false);
   const [appModalReason, setAppModalReason] = useState('call'); // 'call' | 'sms' | 'rental_complete'
   const [activeNumberItem, setActiveNumberItem] = useState(null);
+  const [releasingId, setReleasingId] = useState(null);
+
+  // Talk & Text Boost Pack modal state
+  const [boostModalOpen, setBoostModalOpen] = useState(false);
+  const [selectedBoostPack, setSelectedBoostPack] = useState(TALK_TEXT_PACKS[0]);
+  const [isBuyingBoost, setIsBuyingBoost] = useState(false);
+  const [boostError, setBoostError] = useState('');
+  const [boostSuccessBanner, setBoostSuccessBanner] = useState('');
 
   // Subscribe to dynamic app download links from Firestore
   useEffect(() => {
@@ -97,6 +118,7 @@ export default function NumbersMarketplacePage() {
   useEffect(() => {
     if (!currentUser) {
       setUserNumbers([]);
+      setActiveTab('catalog');
       return;
     }
     const q = query(
@@ -105,7 +127,9 @@ export default function NumbersMarketplacePage() {
     );
 
     const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const list = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((n) => n.status !== 'cancelled' && n.status !== 'expired');
       setUserNumbers(list);
       if (list.length === 0) {
         setActiveTab('catalog');
@@ -119,19 +143,24 @@ export default function NumbersMarketplacePage() {
   useEffect(() => {
     let isMounted = true;
     setIsLoadingAvailable(true);
+    setNumbersError('');
     fetchAvailableNumbersFromTelnyx(selectedCountry.code)
       .then((nums) => {
         if (isMounted) {
-          setAvailableNumbers(nums);
+          setAvailableNumbers(nums || []);
           setIsLoadingAvailable(false);
         }
       })
-      .catch(() => {
-        if (isMounted) setIsLoadingAvailable(false);
+      .catch((err) => {
+        if (isMounted) {
+          setAvailableNumbers([]);
+          setNumbersError(err?.message || 'Unable to load live carrier numbers.');
+          setIsLoadingAvailable(false);
+        }
       });
 
     return () => { isMounted = false; };
-  }, [selectedCountry]);
+  }, [selectedCountry, providerConfigsVersion, reloadNonce]);
 
   const handleCopy = (text, id) => {
     navigator.clipboard.writeText(text);
@@ -140,10 +169,6 @@ export default function NumbersMarketplacePage() {
   };
 
   const handleOpenRentalPlans = (number) => {
-    if (!currentUser) {
-      setAuthModalOpen(true);
-      return;
-    }
     setSelectedNumberToRent(number);
     setSelectedPeriod('monthly');
     setActionError('');
@@ -151,23 +176,28 @@ export default function NumbersMarketplacePage() {
 
   // Get current selected price based on period
   const getSelectedPriceUsd = () => {
-    if (!selectedNumberToRent) return 3.99;
-    if (selectedPeriod === 'daily') return selectedNumberToRent.dailyPrice || 0.35;
-    if (selectedPeriod === 'weekly') return selectedNumberToRent.weeklyPrice || 1.50;
-    return selectedNumberToRent.monthlyPrice || 3.99;
+    if (!selectedNumberToRent) return 4.99;
+    if (selectedPeriod === 'daily') return selectedNumberToRent.dailyPrice || 2.75;
+    if (selectedPeriod === 'weekly') return selectedNumberToRent.weeklyPrice || 3.50;
+    return selectedNumberToRent.monthlyPrice || 4.99;
   };
 
   // Handle Rental: Wallet-First or Paystack Gateway (matches lib/features/numbers/screens/number_pricing_plans_screen.dart lines 63-122)
   const handleConfirmRental = async () => {
-    if (!selectedNumberToRent || !currentUser) return;
+    if (!selectedNumberToRent) return;
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
     setIsRenting(true);
     setActionError('');
 
-    const priceUsd = getSelectedPriceUsd();
-    const hasSufficientWallet = walletBalance >= priceUsd;
+    const rawPriceUsd = getSelectedPriceUsd();
+    const { discountUsd, payableUsd: priceUsd } = calculateReferralDiscount(userProfile, rawPriceUsd);
+    const hasSufficientWallet = priceUsd <= 0 || walletBalance >= priceUsd;
 
     try {
-      // 1. Universal Wallet-First Instant Deduction
+      // 1. Universal Wallet-First / Full-Bonus Instant Deduction
       if (hasSufficientWallet) {
         await rentPhoneNumber({
           userId: currentUser.uid,
@@ -175,6 +205,7 @@ export default function NumbersMarketplacePage() {
           number: selectedNumberToRent,
           billingPeriod: selectedPeriod,
           paymentMethod: 'wallet',
+          discountUsd,
         });
 
         const rentedNum = selectedNumberToRent;
@@ -192,7 +223,10 @@ export default function NumbersMarketplacePage() {
         return;
       }
 
-      // 2. Insufficient Wallet Balance -> Launch Paystack Inline Checkout
+      // 2. Insufficient Wallet Balance -> Precheck Telnyx balance & number availability BEFORE Paystack
+      await precheckNumberPurchase(selectedNumberToRent);
+
+      // 3. Launch Paystack Inline Checkout
       const paystackConfig = getActiveProviderConfig('paystack');
       const publicKey = paystackConfig?.apiKey || LIVE_PAYSTACK_PUBLIC_KEY;
 
@@ -235,6 +269,7 @@ export default function NumbersMarketplacePage() {
                   paymentMethod: 'paystack',
                   paystackReference: response.reference || initResult.reference,
                   amountInGhs: initResult.amountGhs,
+                  discountUsd,
                 });
 
                 const rentedNum = selectedNumberToRent;
@@ -263,6 +298,15 @@ export default function NumbersMarketplacePage() {
         });
         handler.openIframe();
       } else if (initResult.authorizationUrl) {
+        savePendingPaystackOrder(initResult.reference, {
+          kind: 'number',
+          userId: currentUser.uid,
+          userEmail: currentUser.email,
+          number: selectedNumberToRent,
+          billingPeriod: selectedPeriod,
+          amountInGhs: initResult.amountGhs,
+          discountUsd,
+        });
         window.location.href = initResult.authorizationUrl;
       } else {
         throw new Error('Paystack gateway could not be loaded.');
@@ -280,45 +324,209 @@ export default function NumbersMarketplacePage() {
     return n.capability === selectedCapability;
   });
 
+  // Compute user's talk & SMS capacity summary across rented lines + Boost packs
+  const starterVoiceLeft = userNumbers.reduce(
+    (sum, n) => sum + Math.max(0, Number(n.includedVoiceMinutes || 0) - Number(n.voiceMinutesUsed || 0)),
+    0
+  );
+  const starterSmsLeft = userNumbers.reduce(
+    (sum, n) => sum + Math.max(0, Number(n.includedSmsCount || 0) - Number(n.smsUsedCount || 0)),
+    0
+  );
+  const packVoiceLeft = Number(userProfile?.talkVoiceMinutes || 0);
+  const packSmsLeft = Number(userProfile?.talkSmsCount || 0);
+  const totalVoiceCredits = starterVoiceLeft + packVoiceLeft;
+  const totalSmsCredits = starterSmsLeft + packSmsLeft;
+
+  const openBoostModal = (defaultPack = TALK_TEXT_PACKS[0]) => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    setSelectedBoostPack(defaultPack);
+    setBoostError('');
+    setBoostModalOpen(true);
+  };
+
+  const handleBuyBoostPack = async () => {
+    if (!currentUser) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (!selectedBoostPack || isBuyingBoost) return;
+    setIsBuyingBoost(true);
+    setBoostError('');
+
+    const priceUsd = Number(selectedBoostPack.priceUsd);
+    const hasWallet = walletBalance >= priceUsd;
+
+    try {
+      if (hasWallet) {
+        await purchaseTalkTextPack({
+          userId: currentUser.uid,
+          pack: selectedBoostPack,
+          paymentMethod: 'wallet',
+        });
+        setBoostModalOpen(false);
+        setActiveTab('rented');
+        setBoostSuccessBanner(
+          `${selectedBoostPack.name} activated! +${selectedBoostPack.voiceMinutes} call mins & +${selectedBoostPack.smsCount} SMS are ready immediately in your Simsdey Mobile App.`
+        );
+        confetti({
+          particleCount: 75,
+          spread: 80,
+          colors: ['#84cc16', '#a3e635', '#ffffff'],
+        });
+        return;
+      }
+
+      const paystackConfig = getActiveProviderConfig('paystack');
+      const publicKey = paystackConfig?.apiKey || LIVE_PAYSTACK_PUBLIC_KEY;
+
+      const initResult = await initializePaystackCheckout({
+        email: currentUser.email || 'customer@simsdey.com',
+        amountUsd: priceUsd,
+        purpose: 'talk_pack',
+        planName: selectedBoostPack.name,
+        countryCode: userProfile?.country || 'US',
+        userId: currentUser.uid,
+      });
+
+      if (!initResult.success) {
+        throw new Error('Unable to connect to Paystack payment gateway. Please try again.');
+      }
+
+      if (window.PaystackPop) {
+        const handler = window.PaystackPop.setup({
+          key: publicKey,
+          email: currentUser.email || 'customer@simsdey.com',
+          amount: Math.round(initResult.amountGhs * 100),
+          currency: 'GHS',
+          ref: initResult.reference,
+          metadata: {
+            custom_fields: [
+              { display_name: 'Product', variable_name: 'product', value: selectedBoostPack.name },
+              { display_name: 'Pack ID', variable_name: 'pack_id', value: selectedBoostPack.id },
+              { display_name: 'User ID', variable_name: 'user_id', value: currentUser.uid },
+            ],
+          },
+          callback: function (response) {
+            setIsBuyingBoost(true);
+            (async () => {
+              try {
+                await purchaseTalkTextPack({
+                  userId: currentUser.uid,
+                  pack: selectedBoostPack,
+                  paymentMethod: 'paystack',
+                  paystackReference: response.reference || initResult.reference,
+                  amountInGhs: initResult.amountGhs,
+                });
+                setBoostModalOpen(false);
+                setActiveTab('rented');
+                setBoostSuccessBanner(
+                  `${selectedBoostPack.name} activated! +${selectedBoostPack.voiceMinutes} call mins & +${selectedBoostPack.smsCount} SMS are ready immediately in your Simsdey Mobile App.`
+                );
+                confetti({
+                  particleCount: 80,
+                  spread: 90,
+                  colors: ['#84cc16', '#22c55e', '#ffffff'],
+                });
+              } catch (err) {
+                setBoostError(err?.message || 'Could not activate Talk & Text Boost pack.');
+              } finally {
+                setIsBuyingBoost(false);
+              }
+            })();
+          },
+          onClose: function () {
+            setIsBuyingBoost(false);
+          },
+        });
+        handler.openIframe();
+      } else if (initResult.authorizationUrl) {
+        savePendingPaystackOrder(initResult.reference, {
+          kind: 'talk_pack',
+          userId: currentUser.uid,
+          pack: selectedBoostPack,
+          amountInGhs: initResult.amountGhs,
+        });
+        window.location.href = initResult.authorizationUrl;
+      } else {
+        throw new Error('Paystack gateway could not be loaded.');
+      }
+    } catch (e) {
+      setBoostError(e?.message || 'Could not complete Boost pack purchase.');
+    } finally {
+      setIsBuyingBoost(false);
+    }
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 text-xs font-bold uppercase tracking-wider mb-3">
-            <Smartphone className="w-3.5 h-3.5" />
-            Dedicated Virtual Lines & SMS Reception
-          </div>
-          <h1 className="text-3xl sm:text-5xl font-display font-extrabold text-white tracking-tight">
-            Virtual Phone Numbers
-          </h1>
-          <p className="mt-2 text-slate-300 text-sm sm:text-base max-w-2xl">
-            Rent dedicated monthly phone numbers with non-VoIP carrier routes in 30+ countries for two-way SMS, calls, and business use.
-          </p>
-        </div>
-
-        {/* Quick CTA to Verify (Quick OTP) */}
-        <div className="p-4 rounded-2xl bg-obsidian-card border border-brand-500/30 flex items-center gap-4">
+    <div className={isMobile ? 'min-h-screen bg-[#090D16] text-slate-100' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10'}>
+      {isMobile ? (
+        <MobileAppBar
+          showBack={false}
+          title="Numbers"
+          actions={
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openBoostModal(TALK_TEXT_PACKS[0])}
+                className="px-2.5 py-1.5 rounded-xl text-brand-400 hover:bg-brand-500/10 text-xs font-bold flex items-center gap-1"
+              >
+                <Zap className="w-4 h-4" />
+                <span>Boost</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('catalog')}
+                className="px-2.5 py-1.5 rounded-xl text-brand-400 hover:bg-brand-500/10 text-xs font-bold flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Rent Line</span>
+              </button>
+            </div>
+          }
+        />
+      ) : (
+        /* Page Header (Desktop) */
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-8">
           <div>
-            <span className="text-[11px] font-extrabold text-brand-400 uppercase tracking-wider block">
-              Only need a 1-time verification code?
-            </span>
-            <span className="text-xs text-slate-300">
-              Use our instant 15-minute OTP tool for $0.66 - $0.95.
-            </span>
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 text-xs font-bold uppercase tracking-wider mb-3">
+              <Smartphone className="w-3.5 h-3.5" />
+              Dedicated Virtual Lines & SMS Reception
+            </div>
+            <h1 className="text-3xl sm:text-5xl font-display font-extrabold text-white tracking-tight">
+              Virtual Phone Numbers
+            </h1>
+            <p className="mt-2 text-slate-300 text-sm sm:text-base max-w-2xl">
+              Rent dedicated monthly phone numbers with non-VoIP carrier routes in 30+ countries for two-way SMS, calls, and business use.
+            </p>
           </div>
-          <Link
-            to="/verify"
-            className="px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-all shrink-0 shadow-md shadow-brand-500/20"
-          >
-            Quick Verify &gt;
-          </Link>
-        </div>
-      </div>
 
+          {/* Quick CTA to Verify (Quick OTP) */}
+          <div className="p-4 rounded-2xl bg-obsidian-card border border-brand-500/30 flex items-center gap-4">
+            <div>
+              <span className="text-[11px] font-extrabold text-brand-400 uppercase tracking-wider block">
+                Only need a 1-time verification code?
+              </span>
+              <span className="text-xs text-slate-300">
+                Use our instant 15-minute OTP tool starting at $1.00 USD.
+              </span>
+            </div>
+            <Link
+              to="/verify"
+              className="px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-all shrink-0 shadow-md shadow-brand-500/20"
+            >
+              Quick Verify &gt;
+            </Link>
+          </div>
+        </div>
+      )}
+
+      <div className={isMobile ? 'px-4 py-4 max-w-lg mx-auto' : ''}>
       {/* Tabs */}
-      <div className="flex bg-obsidian-card border border-obsidian-border rounded-2xl p-1 mb-8 max-w-md">
+      <div className={`flex bg-obsidian-card border border-obsidian-border rounded-2xl p-1 ${isMobile ? 'mb-5' : 'mb-8 max-w-md'}`}>
         <button
           onClick={() => setActiveTab('rented')}
           className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all ${
@@ -344,6 +552,53 @@ export default function NumbersMarketplacePage() {
       {/* VIEW: MY RENTED NUMBERS */}
       {activeTab === 'rented' && (
         <div className="space-y-6">
+          {boostSuccessBanner && (
+            <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-between gap-3 text-xs text-emerald-300">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span className="font-semibold">{boostSuccessBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBoostSuccessBanner('')}
+                className="text-emerald-300 hover:text-white shrink-0"
+                aria-label="Dismiss boost confirmation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Talk & Text Boost Summary Card */}
+          <div className="p-5 rounded-3xl bg-gradient-to-r from-brand-500/15 via-obsidian-card to-obsidian-card border border-brand-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="p-2.5 rounded-xl bg-brand-500/20 text-brand-400 shrink-0">
+                <Zap className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-extrabold text-white">
+                    Talk &amp; Text Balance
+                  </span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-brand-500/15 border border-brand-500/30 text-[11px] font-bold text-brand-400">
+                    {totalVoiceCredits} Call Mins • {totalSmsCredits} SMS
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 mt-1">
+                  Starter line credits + Boost Packs cover US, Canada &amp; UK calls/SMS. Wallet PAYG ($0.05/min • $0.02/SMS US/CA/UK) acts as backup.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBoostModal(TALK_TEXT_PACKS[0])}
+              className="px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-400 text-obsidian-bg font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-brand-500/20 shrink-0"
+            >
+              <Zap className="w-4 h-4" />
+              <span>Buy Talk &amp; Text Boost</span>
+            </button>
+          </div>
+
           {userNumbers.length === 0 ? (
             <div className="p-16 text-center rounded-3xl bg-obsidian-card border border-obsidian-border max-w-2xl mx-auto">
               <PhoneCall className="w-12 h-12 text-slate-600 mx-auto mb-4" />
@@ -388,30 +643,35 @@ export default function NumbersMarketplacePage() {
 
                     <div className="flex flex-wrap gap-2 mt-4">
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-bold text-emerald-400">
-                        {num.supportsSms !== false ? '✓ SMS Supported' : '✕ No SMS'}
+                        {num.supportsSms !== false ? '✓ SMS (Simsdey App)' : '✕ No SMS'}
                       </span>
                       <span className="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-bold text-emerald-400">
-                        {num.supportsVoice !== false ? '✓ Voice Supported' : '✕ No Voice'}
+                        {num.supportsVoice !== false ? '✓ Voice Calls (Simsdey App)' : '✕ No Voice'}
                       </span>
                       <span className="px-2.5 py-1 rounded-lg bg-obsidian-surface border border-obsidian-border text-[11px] font-bold text-slate-300">
                         Tier-1 Carrier
                       </span>
+                      {(Number(num.includedVoiceMinutes || 0) > 0 || Number(num.includedSmsCount || 0) > 0) && (
+                        <span className="px-2.5 py-1 rounded-lg bg-brand-500/10 border border-brand-500/20 text-[11px] font-bold text-brand-400">
+                          {Math.max(0, Number(num.includedVoiceMinutes || 0) - Number(num.voiceMinutesUsed || 0))}m Call • {Math.max(0, Number(num.includedSmsCount || 0) - Number(num.smsUsedCount || 0))} SMS Free
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="mt-6 pt-4 border-t border-obsidian-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <span className="text-xs text-slate-400">
-                      Auto-renews at {formatPrice(num.purchasePrice || 3.99)}/{num.billingPeriod === 'daily' ? 'day' : num.billingPeriod === 'weekly' ? 'wk' : 'mo'}
+                      Auto-renews at {formatPrice(num.purchasePrice || 4.99)}/{num.billingPeriod === 'daily' ? 'day' : num.billingPeriod === 'weekly' ? 'wk' : 'mo'}
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         onClick={() => {
                           setActiveNumberItem(num);
                           setAppModalReason('call');
                           setAppModalOpen(true);
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-obsidian-surface hover:bg-slate-800 text-xs font-bold text-white border border-obsidian-border transition-colors flex items-center gap-1.5"
-                        title="Make phone calls using the Simsdey mobile app"
+                        className="px-3 py-1.5 rounded-xl bg-brand-500/15 hover:bg-brand-500/25 text-xs font-bold text-brand-400 border border-brand-500/30 transition-colors flex items-center gap-1.5"
+                        title="Use the Simsdey Mobile App to make & receive phone calls"
                       >
                         <PhoneCall className="w-3.5 h-3.5 text-brand-400" />
                         <span>Call</span>
@@ -424,10 +684,19 @@ export default function NumbersMarketplacePage() {
                           setAppModalOpen(true);
                         }}
                         className="px-3 py-1.5 rounded-xl bg-obsidian-surface hover:bg-slate-800 text-xs font-bold text-white border border-obsidian-border transition-colors flex items-center gap-1.5"
-                        title="Send & receive SMS using the Simsdey mobile app"
+                        title="Use the Simsdey Mobile App to send & receive SMS"
                       >
                         <MessageSquare className="w-3.5 h-3.5 text-brand-400" />
                         <span>SMS</span>
+                      </button>
+
+                      <button
+                        onClick={() => openBoostModal(TALK_TEXT_PACKS[0])}
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-xs font-bold text-amber-300 border border-amber-500/30 transition-colors flex items-center gap-1"
+                        title="Add extra outbound call minutes & SMS credits"
+                      >
+                        <Zap className="w-3.5 h-3.5" />
+                        <span>Boost</span>
                       </button>
 
                       <button
@@ -445,6 +714,25 @@ export default function NumbersMarketplacePage() {
                             <span>Copy</span>
                           </>
                         )}
+                      </button>
+
+                      <button
+                        disabled={releasingId === num.id}
+                        onClick={async () => {
+                          if (!window.confirm(`Release virtual number ${num.phoneNumber}? This stops auto-renewal immediately.`)) return;
+                          setReleasingId(num.id);
+                          try {
+                            await releaseRentedPhoneNumber({ userId: currentUser.uid, numberDoc: num });
+                          } catch (err) {
+                            alert(err?.message || 'Could not release number.');
+                          } finally {
+                            setReleasingId(null);
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-xs font-bold text-rose-400 border border-rose-500/20 transition-colors flex items-center gap-1 disabled:opacity-50"
+                        title="Release & cancel line"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -466,10 +754,10 @@ export default function NumbersMarketplacePage() {
               </div>
               <div>
                 <span className="font-bold text-white text-xs sm:text-sm block">
-                  Simsdey Mobile App Required for Calls & 2-Way SMS
+                  Simsdey Mobile App Required to Make Calls &amp; Send/Receive Messages
                 </span>
                 <span className="text-slate-400 text-[11px] sm:text-xs mt-0.5 block max-w-xl">
-                  You can browse, rent, and manage virtual phone numbers here on web. To dial outbound phone calls, answer calls, and send/read 2-way SMS messages, you need the official Simsdey Mobile App.
+                  Browse, rent, and manage your US &amp; Canada virtual phone numbers here on Web. Download and sign in to the official Simsdey Mobile App to make/receive phone calls and send/receive SMS messages.
                 </span>
               </div>
             </div>
@@ -546,7 +834,7 @@ export default function NumbersMarketplacePage() {
           {isLoadingAvailable ? (
             <div className="py-20 text-center bg-obsidian-card rounded-3xl border border-obsidian-border">
               <RefreshCw className="w-8 h-8 text-brand-400 animate-spin mx-auto mb-3" />
-              <p className="text-sm font-bold text-slate-300">Searching Telnyx carrier inventories...</p>
+              <p className="text-sm font-bold text-slate-300">Searching live carrier inventories...</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -577,7 +865,11 @@ export default function NumbersMarketplacePage() {
                       <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-[10px] font-bold text-emerald-400 border border-emerald-500/20">
                         {num.supportsSms ? '✓ SMS Supported' : '✕ No SMS'}
                       </span>
-                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-[10px] font-bold text-emerald-400 border border-emerald-500/20">
+                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                        num.supportsVoice
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                          : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+                      }`}>
                         {num.supportsVoice ? '✓ Voice Supported' : '✕ No Voice'}
                       </span>
                     </div>
@@ -608,12 +900,21 @@ export default function NumbersMarketplacePage() {
           )}
 
           {!isLoadingAvailable && filteredAvailableNumbers.length === 0 && (
-            <div className="text-center py-16 bg-obsidian-card rounded-2xl border border-obsidian-border">
-              <PhoneCall className="w-10 h-10 text-slate-500 mx-auto mb-3" />
-              <h3 className="text-base font-bold text-white">No numbers match this capability</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                Try selecting "All Capabilities" or choose another country.
+            <div className="text-center py-16 bg-obsidian-card rounded-2xl border border-obsidian-border px-6">
+              <PhoneCall className="w-10 h-10 text-slate-400 mx-auto mb-3" aria-hidden="true" />
+              <h3 className="text-base font-bold text-white">
+                {numbersError ? 'Carrier inventory temporarily unavailable' : `No live numbers available for ${selectedCountry.name}`}
+              </h3>
+              <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
+                {numbersError || 'Try selecting "All Capabilities" or choosing another destination country.'}
               </p>
+              <button
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="mt-4 px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-colors inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Live Numbers</span>
+              </button>
             </div>
           )}
         </div>
@@ -621,20 +922,31 @@ export default function NumbersMarketplacePage() {
 
       {/* RENTAL PRICING PLANS MODAL (Matches lib/features/numbers/screens/number_pricing_plans_screen.dart 1-to-1) */}
       {selectedNumberToRent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-lg bg-obsidian-card border border-obsidian-border rounded-3xl p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in"
+          onClick={() => setSelectedNumberToRent(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="number-rental-heading"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-obsidian-card border border-obsidian-border rounded-3xl p-6 sm:p-8 shadow-2xl relative max-h-[90vh] overflow-y-auto"
+          >
             <button
+              type="button"
               onClick={() => setSelectedNumberToRent(null)}
-              className="absolute top-5 right-5 text-slate-400 hover:text-white"
+              aria-label="Close virtual number rental plans modal"
+              className="absolute top-5 right-5 text-slate-300 hover:text-white"
             >
               <X className="w-6 h-6" />
             </button>
 
             <div className="text-center">
               <div className="w-14 h-14 rounded-2xl bg-brand-500/10 border border-brand-500/30 text-brand-400 flex items-center justify-center mx-auto mb-3">
-                <Smartphone className="w-7 h-7" />
+                <Smartphone className="w-7 h-7" aria-hidden="true" />
               </div>
-              <h2 className="text-2xl font-extrabold text-white">Rental Pricing Plans</h2>
+              <h2 id="number-rental-heading" className="text-2xl font-extrabold text-white">Rental Pricing Plans</h2>
               <p className="text-xs text-slate-400 mt-1">
                 Choose your billing duration for {selectedNumberToRent.phoneNumber}
               </p>
@@ -650,7 +962,7 @@ export default function NumbersMarketplacePage() {
                   {selectedNumberToRent.phoneNumber}
                 </span>
                 <span className="text-xs text-slate-400 block mt-0.5">
-                  {selectedNumberToRent.countryName} • Tier-1 Telnyx Route
+                  {selectedNumberToRent.countryName} • Tier-1 Carrier Route
                 </span>
               </div>
               <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
@@ -658,19 +970,22 @@ export default function NumbersMarketplacePage() {
               </span>
             </div>
 
-            {/* Billing Period Selector (Monthly $3.99, Weekly $1.50, Daily $0.35) */}
-            <div className="mt-5 space-y-3">
+            {/* Billing Period Selector (Monthly $4.99+, Weekly $2.99+, Daily $1.50+) */}
+            <div className="mt-5 space-y-3" role="radiogroup" aria-label="Select billing duration">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider block">
                 Select Billing Duration:
               </span>
 
               {/* Monthly Plan */}
-              <div
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedPeriod === 'monthly'}
                 onClick={() => setSelectedPeriod('monthly')}
-                className={`p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
                   selectedPeriod === 'monthly'
                     ? 'bg-brand-500/10 border-brand-500 shadow-md shadow-brand-500/10'
-                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-600'
+                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-500'
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -686,26 +1001,29 @@ export default function NumbersMarketplacePage() {
                         BEST VALUE
                       </span>
                     </div>
-                    <span className="text-xs text-slate-400">Save 40% compared to daily renewal</span>
+                    <span className="text-xs text-slate-300">Save compared to daily renewal</span>
                   </div>
                 </div>
                 <div className="text-right">
                   <span className="text-lg font-extrabold text-brand-400 font-mono">
-                    {formatPrice(selectedNumberToRent.monthlyPrice || 3.99)}
+                    {formatPrice(selectedNumberToRent.monthlyPrice || 4.99)}
                   </span>
-                  <span className="text-[11px] text-slate-400 block font-mono">
-                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.monthlyPrice || 3.99))}
+                  <span className="text-[11px] text-slate-300 block font-mono">
+                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.monthlyPrice || 4.99))}
                   </span>
                 </div>
-              </div>
+              </button>
 
               {/* Weekly Plan */}
-              <div
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedPeriod === 'weekly'}
                 onClick={() => setSelectedPeriod('weekly')}
-                className={`p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
                   selectedPeriod === 'weekly'
                     ? 'bg-brand-500/10 border-brand-500 shadow-md shadow-brand-500/10'
-                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-600'
+                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-500'
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -716,26 +1034,29 @@ export default function NumbersMarketplacePage() {
                   </div>
                   <div>
                     <span className="text-sm font-bold text-white">Weekly (7 Days)</span>
-                    <span className="text-xs text-slate-400 block">Standard short-term project rental</span>
+                    <span className="text-xs text-slate-300 block">Standard short-term project rental</span>
                   </div>
                 </div>
                 <div className="text-right">
                   <span className="text-lg font-extrabold text-brand-400 font-mono">
-                    {formatPrice(selectedNumberToRent.weeklyPrice || 1.50)}
+                    {formatPrice(selectedNumberToRent.weeklyPrice || 2.99)}
                   </span>
-                  <span className="text-[11px] text-slate-400 block font-mono">
-                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.weeklyPrice || 1.50))}
+                  <span className="text-[11px] text-slate-300 block font-mono">
+                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.weeklyPrice || 2.99))}
                   </span>
                 </div>
-              </div>
+              </button>
 
               {/* Daily Plan */}
-              <div
+              <button
+                type="button"
+                role="radio"
+                aria-checked={selectedPeriod === 'daily'}
                 onClick={() => setSelectedPeriod('daily')}
-                className={`p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
+                className={`w-full text-left p-4 rounded-2xl border cursor-pointer transition-all flex items-center justify-between ${
                   selectedPeriod === 'daily'
                     ? 'bg-brand-500/10 border-brand-500 shadow-md shadow-brand-500/10'
-                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-600'
+                    : 'bg-obsidian-surface border-obsidian-border hover:border-slate-500'
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -746,28 +1067,43 @@ export default function NumbersMarketplacePage() {
                   </div>
                   <div>
                     <span className="text-sm font-bold text-white">Daily (24 Hours)</span>
-                    <span className="text-xs text-slate-400 block">Single day temporary virtual line</span>
+                    <span className="text-xs text-slate-300 block">Single day temporary virtual line</span>
                   </div>
                 </div>
                 <div className="text-right">
                   <span className="text-lg font-extrabold text-brand-400 font-mono">
-                    {formatPrice(selectedNumberToRent.dailyPrice || 0.35)}
+                    {formatPrice(selectedNumberToRent.dailyPrice || 2.75)}
                   </span>
-                  <span className="text-[11px] text-slate-400 block font-mono">
-                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.dailyPrice || 0.35))}
+                  <span className="text-[11px] text-slate-300 block font-mono">
+                    ≈ {formatGhs(convertUsdToGhs(selectedNumberToRent.dailyPrice || 2.75))}
                   </span>
                 </div>
-              </div>
+              </button>
             </div>
 
             {/* Wallet & Gateway Payment Info */}
             {(() => {
-              const currentPrice = getSelectedPriceUsd();
+              const rawPrice = getSelectedPriceUsd();
+              const { discountUsd, payableUsd: currentPrice, meetsMinimumOrder } = calculateReferralDiscount(userProfile, rawPrice);
+              const hasWelcomeCredit = Number(userProfile?.referralBonusCredit || 0) > 0;
               const currentGhs = convertUsdToGhs(currentPrice);
-              const hasSufficientWallet = walletBalance >= currentPrice;
+              const hasSufficientWallet = currentPrice <= 0 || walletBalance >= currentPrice;
 
               return (
                 <>
+                  {discountUsd > 0 && (
+                    <div className="mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between text-xs">
+                      <span className="font-bold text-emerald-400">Referral Welcome Bonus Applied</span>
+                      <span className="font-mono font-extrabold text-emerald-400">
+                        -{formatPrice(discountUsd)} (Pay {formatPrice(currentPrice)})
+                      </span>
+                    </div>
+                  )}
+                  {discountUsd === 0 && hasWelcomeCredit && !meetsMinimumOrder && (
+                    <div className="mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] font-medium text-amber-300">
+                      Your {formatPrice(WELCOME_BONUS_USD)} welcome bonus unlocks on orders of ${MIN_REFERRAL_ORDER_USD.toFixed(0)}+ (kept safe for your next qualifying order).
+                    </div>
+                  )}
                   <div className="mt-4 p-3.5 rounded-xl bg-obsidian-surface border border-obsidian-border space-y-2 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="text-slate-400 flex items-center gap-1.5">
@@ -800,9 +1136,9 @@ export default function NumbersMarketplacePage() {
                   <div className="mt-3.5 p-3 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-start gap-2.5 text-xs">
                     <Smartphone className="w-4 h-4 shrink-0 text-brand-400 mt-0.5" />
                     <div>
-                      <strong className="text-white block font-semibold">Simsdey Mobile App Required for Calls & SMS:</strong>
+                      <strong className="text-white block font-semibold">Starter Talk &amp; Text Bundle Included:</strong>
                       <span className="text-slate-300 text-[11px] leading-relaxed block mt-0.5">
-                        After renting this line, open or install the Simsdey Mobile App on your iPhone or Android to dial outbound calls and send/read 2-way SMS messages.
+                        Includes {selectedPeriod === 'daily' ? '5 mins & 5 SMS' : selectedPeriod === 'weekly' ? '10 mins & 10 SMS' : '20 mins & 25 SMS'} ready immediately in the Simsdey Mobile App (rolls over to wallet PAYG afterward).
                       </span>
                     </div>
                   </div>
@@ -815,6 +1151,17 @@ export default function NumbersMarketplacePage() {
 
                   {/* Action Buttons */}
                   <div className="mt-6 flex flex-col gap-3">
+                    <p className="text-[11px] text-slate-300 text-center leading-relaxed">
+                      By renting this line, you agree to our{' '}
+                      <Link to="/terms" onClick={() => setSelectedNumberToRent(null)} className="text-brand-400 underline hover:text-brand-300">
+                        Terms
+                      </Link>{' '}
+                      &amp;{' '}
+                      <Link to="/refund-policy" onClick={() => setSelectedNumberToRent(null)} className="text-brand-400 underline hover:text-brand-300">
+                        Refund Policy
+                      </Link>
+                      .
+                    </p>
                     <button
                       disabled={isRenting}
                       onClick={handleConfirmRental}
@@ -823,7 +1170,12 @@ export default function NumbersMarketplacePage() {
                       {isRenting ? (
                         <>
                           <RefreshCw className="w-5 h-5 animate-spin" />
-                          <span>Connecting to Telnyx Carrier...</span>
+                          <span>Reserving Carrier Line...</span>
+                        </>
+                      ) : currentPrice <= 0 ? (
+                        <>
+                          <Zap className="w-5 h-5" />
+                          <span>Activate Free with Referral Bonus</span>
                         </>
                       ) : hasSufficientWallet ? (
                         <>
@@ -854,16 +1206,159 @@ export default function NumbersMarketplacePage() {
       {/* Auth Modal */}
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
 
+      {/* Talk & Text Boost Pack Modal */}
+      {boostModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-fade-in"
+          onClick={() => {
+            if (!isBuyingBoost) setBoostModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="boost-pack-modal-heading"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#0F172A] border border-white/15 rounded-3xl p-6 sm:p-7 shadow-2xl relative"
+          >
+            <button
+              type="button"
+              onClick={() => setBoostModalOpen(false)}
+              disabled={isBuyingBoost}
+              aria-label="Close Talk and Text Boost modal"
+              className="absolute top-5 right-5 text-slate-300 hover:text-white transition-colors disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="p-2 rounded-xl bg-brand-500/15 text-brand-400">
+                <Zap className="w-5 h-5" />
+              </div>
+              <h3 id="boost-pack-modal-heading" className="text-xl font-display font-extrabold text-white">
+                Talk &amp; Text Boost Packs
+              </h3>
+            </div>
+
+            <p className="text-xs text-slate-400 mb-4">
+              Current balance: <strong className="text-white">{totalVoiceCredits} call mins</strong> •{' '}
+              <strong className="text-white">{totalSmsCredits} SMS</strong> (synced instantly with your mobile app).
+            </p>
+
+            <div className="space-y-3">
+              {TALK_TEXT_PACKS.map((pack) => {
+                const isSelected = selectedBoostPack?.id === pack.id;
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    onClick={() => setSelectedBoostPack(pack)}
+                    className={`w-full text-left p-4 rounded-2xl border transition-all ${
+                      isSelected
+                        ? 'bg-brand-500/15 border-brand-500 shadow-lg shadow-brand-500/10'
+                        : 'bg-[#090D16] border-white/10 hover:border-white/25'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold text-sm text-white">
+                            {pack.name}
+                          </span>
+                          {pack.isRecommended && (
+                            <span className="px-2 py-0.5 rounded-full bg-brand-500 text-obsidian-bg text-[10px] font-extrabold uppercase">
+                              Best Value
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-bold text-brand-400 mt-1">
+                          +{pack.voiceMinutes} Call Mins • +{pack.smsCount} Outbound SMS
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          {pack.subtitle}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-base font-extrabold text-white">
+                          {formatPrice(pack.priceUsd)}
+                        </span>
+                        <span className="block text-[10px] text-slate-400">
+                          {formatGhs(convertUsdToGhs(pack.priceUsd))}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {boostError && (
+              <div className="mt-3 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold">
+                {boostError}
+              </div>
+            )}
+
+            <div className="mt-5 space-y-2.5">
+              <button
+                type="button"
+                disabled={isBuyingBoost}
+                onClick={handleBuyBoostPack}
+                className="w-full py-3.5 rounded-xl bg-brand-500 hover:bg-brand-400 text-obsidian-bg font-extrabold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-brand-500/20 disabled:opacity-50"
+              >
+                {isBuyingBoost ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>Activating Boost Pack...</span>
+                  </>
+                ) : walletBalance >= Number(selectedBoostPack?.priceUsd || 0) ? (
+                  <>
+                    <Wallet className="w-4 h-4" />
+                    <span>Pay with Wallet ({formatPrice(selectedBoostPack.priceUsd)})</span>
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-4 h-4" />
+                    <span>Pay with Paystack ({formatPrice(selectedBoostPack.priceUsd)})</span>
+                  </>
+                )}
+              </button>
+
+              <Link
+                to="/wallet"
+                onClick={() => setBoostModalOpen(false)}
+                className="block w-full text-center py-2 text-xs font-bold text-slate-400 hover:text-white transition-colors"
+              >
+                Or Top Up Wallet Balance
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Mobile App Required for Calls & Messages Modal */}
       {appModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-fade-in">
-          <div className="w-full max-w-md bg-[#0F172A] border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl relative">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-fade-in"
+          onClick={() => {
+            setAppModalOpen(false);
+            setActiveNumberItem(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="app-required-modal-heading"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#0F172A] border border-white/15 rounded-3xl p-6 sm:p-8 shadow-2xl relative"
+          >
             <button
+              type="button"
               onClick={() => {
                 setAppModalOpen(false);
                 setActiveNumberItem(null);
               }}
-              className="absolute top-5 right-5 text-slate-400 hover:text-white transition-colors"
+              aria-label="Close app download instructions modal"
+              className="absolute top-5 right-5 text-slate-300 hover:text-white transition-colors"
             >
               <X className="w-6 h-6" />
             </button>
@@ -878,22 +1373,26 @@ export default function NumbersMarketplacePage() {
               )}
             </div>
 
-            <h3 className="text-xl font-display font-extrabold text-white">
+            <h3 id="app-required-modal-heading" className="text-xl font-display font-extrabold text-white">
               {appModalReason === 'rental_complete'
                 ? 'Line Reserved Successfully!'
                 : appModalReason === 'sms'
-                ? 'Two-Way SMS on Simsdey App'
-                : 'Phone Calling on Simsdey App'}
+                ? 'Use Simsdey App for Messages'
+                : 'Use Simsdey App for Voice Calls'}
             </h3>
 
             <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
               {appModalReason === 'rental_complete' ? (
                 <>
-                  Your virtual number <strong className="text-white font-mono">{activeNumberItem?.phoneNumber}</strong> is ready. Download our mobile app to place calls and send/read SMS messages.
+                  Your virtual number <strong className="text-white font-mono">{activeNumberItem?.phoneNumber}</strong> is ready. Download and sign in to the official Simsdey Mobile App to make/receive phone calls and send/receive messages on this line.
+                </>
+              ) : appModalReason === 'sms' ? (
+                <>
+                  To send and receive SMS messages on <strong className="text-white font-mono">{activeNumberItem?.phoneNumber || 'your virtual number'}</strong>, download and open the official Simsdey Mobile App with real-time push alerts.
                 </>
               ) : (
                 <>
-                  Voice calling and two-way SMS with <strong className="text-white font-mono">{activeNumberItem?.phoneNumber || 'your number'}</strong> are powered by Simsdey's mobile WebRTC engine and push notification services.
+                  To make and receive phone calls on <strong className="text-white font-mono">{activeNumberItem?.phoneNumber || 'your virtual number'}</strong>, download and use the official Simsdey Mobile App.
                 </>
               )}
             </p>
@@ -902,15 +1401,15 @@ export default function NumbersMarketplacePage() {
             <div className="my-5 p-4 rounded-2xl bg-[#090D16] border border-white/10 space-y-2.5 text-xs">
               <div className="flex items-center gap-2.5 text-slate-300">
                 <span className="w-5 h-5 rounded-full bg-brand-500/15 text-brand-400 flex items-center justify-center text-[10px] font-bold shrink-0">✓</span>
-                <span>Native WebRTC dialer for crystal-clear outgoing & incoming calls</span>
+                <span>Send &amp; receive SMS with instant push notifications</span>
               </div>
               <div className="flex items-center gap-2.5 text-slate-300">
                 <span className="w-5 h-5 rounded-full bg-brand-500/15 text-brand-400 flex items-center justify-center text-[10px] font-bold shrink-0">✓</span>
-                <span>Live push notifications for incoming SMS & verification OTPs</span>
+                <span>Make &amp; receive voice calls directly inside the app</span>
               </div>
               <div className="flex items-center gap-2.5 text-slate-300">
                 <span className="w-5 h-5 rounded-full bg-brand-500/15 text-brand-400 flex items-center justify-center text-[10px] font-bold shrink-0">✓</span>
-                <span>Direct integration with your device's audio & contact book</span>
+                <span>Real US &amp; Canada carrier lines linked to your account</span>
               </div>
             </div>
 
@@ -963,6 +1462,7 @@ export default function NumbersMarketplacePage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

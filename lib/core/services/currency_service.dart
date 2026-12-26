@@ -1,4 +1,5 @@
 import '../models/currency_model.dart';
+import 'paystack_service.dart';
 
 class CurrencyService {
   static const CurrencyModel usd = CurrencyModel(
@@ -9,19 +10,19 @@ class CurrencyService {
     flag: '🇺🇸',
   );
 
-  static const CurrencyModel ghs = CurrencyModel(
-    code: 'GHS',
-    name: 'Ghanaian Cedi',
-    symbol: 'GH₵',
-    usdRate: 15.50,
-    flag: '🇬🇭',
-  );
+  static CurrencyModel get ghs => CurrencyModel(
+        code: 'GHS',
+        name: 'Ghanaian Cedi',
+        symbol: 'GH₵',
+        usdRate: PaystackService.currentUsdToGhsRate,
+        flag: '🇬🇭',
+      );
 
   static const CurrencyModel ngn = CurrencyModel(
     code: 'NGN',
     name: 'Nigerian Naira',
     symbol: '₦',
-    usdRate: 1480.0,
+    usdRate: 1680.0,
     flag: '🇳🇬',
   );
 
@@ -101,8 +102,16 @@ class CurrencyService {
     code: 'BRL',
     name: 'Brazilian Real',
     symbol: 'R\$',
-    usdRate: 5.20,
+    usdRate: 5.65,
     flag: '🇧🇷',
+  );
+
+  static const CurrencyModel cny = CurrencyModel(
+    code: 'CNY',
+    name: 'Chinese Yuan',
+    symbol: '¥',
+    usdRate: 7.24,
+    flag: '🇨🇳',
   );
 
   static const CurrencyModel jpy = CurrencyModel(
@@ -158,8 +167,8 @@ class CurrencyService {
     flag: '🇪🇬',
   );
 
-  /// All supported currencies
-  static const List<CurrencyModel> supportedCurrencies = [
+  /// All supported currencies (with live admin-configured GHS rate)
+  static List<CurrencyModel> get supportedCurrencies => [
     usd,
     ghs,
     ngn,
@@ -174,6 +183,7 @@ class CurrencyService {
     php,
     brl,
     jpy,
+    cny,
     xof,
     tzs,
     ugx,

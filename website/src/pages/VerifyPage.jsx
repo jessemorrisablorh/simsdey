@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  ShieldCheck, 
-  Search, 
-  Clock, 
-  Copy, 
-  Check, 
-  RotateCcw, 
-  Sparkles, 
-  Zap, 
-  CheckCircle2, 
-  XCircle, 
+import { Link } from 'react-router-dom';
+import {
+  ShieldCheck,
+  Search,
+  Clock,
+  Copy,
+  Check,
+  RotateCcw,
+  Sparkles,
+  Zap,
+  CheckCircle2,
+  XCircle,
   AlertCircle,
   ChevronDown,
   ArrowRight,
@@ -21,23 +22,29 @@ import {
 import confetti from 'canvas-confetti';
 import { collection, query, where, onSnapshot, orderBy, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
-import { POPULAR_COUNTRIES, POPULAR_SMS_SERVICES } from '../data/mockData';
+import { POPULAR_COUNTRIES, POPULAR_SMS_SERVICES } from '../data/catalogConstants';
 import { calculateSmsRetailPrice } from '../data/catalogConstants';
 import { getServiceIconPath } from '../utils/serviceIcons';
-import { 
-  orderSmsActivation, 
-  cancelSmsActivation, 
-  checkSmsCodeOnSupplier
+import {
+  orderSmsActivation,
+  cancelSmsActivation,
+  checkSmsCodeOnSupplier,
+  fetchLiveOtpCatalogPrices,
+  precheckOtpPurchase
 } from '../services/telecomService';
-import { 
-  convertUsdToGhs, 
-  formatGhs, 
-  initializePaystackCheckout, 
-  LIVE_PAYSTACK_PUBLIC_KEY 
+import {
+  convertUsdToGhs,
+  formatGhs,
+  initializePaystackCheckout,
+  LIVE_PAYSTACK_PUBLIC_KEY,
+  savePendingPaystackOrder
 } from '../services/paystackService';
 import { getActiveProviderConfig } from '../services/providerConfigService';
+import { MIN_REFERRAL_ORDER_USD, WELCOME_BONUS_USD, calculateReferralDiscount } from '../services/referralService';
 import { useAuth } from '../context/AuthContext';
 import AuthModal from '../components/AuthModal';
+import useIsMobileViewport from '../hooks/useIsMobileViewport';
+import MobileAppBar from '../components/mobile/MobileAppBar';
 
 const CATEGORIES = [
   'All',
@@ -52,7 +59,8 @@ const CATEGORIES = [
 ];
 
 export default function VerifyPage() {
-  const { currentUser, walletBalance, formatPrice } = useAuth();
+  const isMobile = useIsMobileViewport();
+  const { currentUser, userProfile, walletBalance, formatPrice, providerConfigsVersion, isAdmin } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCountry, setSelectedCountry] = useState(POPULAR_COUNTRIES[0]);
@@ -65,6 +73,49 @@ export default function VerifyPage() {
   const [userActivations, setUserActivations] = useState([]);
   const [copiedId, setCopiedId] = useState(null);
   const [actionError, setActionError] = useState('');
+  const [livePricingByService, setLivePricingByService] = useState({});
+  const [catalogMeta, setCatalogMeta] = useState({ fundedProviders: [], connectedProviders: [], balances: {} });
+  const [isLoadingLivePrices, setIsLoadingLivePrices] = useState(true);
+  const [liveCatalogError, setLiveCatalogError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  // Fetch live carrier OTP pricing & stock for selected country immediately without requiring login
+  useEffect(() => {
+    let isMounted = true;
+    setIsLoadingLivePrices(true);
+    setLiveCatalogError('');
+    fetchLiveOtpCatalogPrices(selectedCountry.code, {
+      refresh: reloadNonce > 0,
+      withMeta: true,
+    })
+      .then((res) => {
+        if (isMounted) {
+          const priceMap = res?.services || res;
+          if (priceMap && Object.keys(priceMap).length > 0) {
+            setLivePricingByService(priceMap);
+            setCatalogMeta({
+              fundedProviders: res?.fundedProviders || [],
+              connectedProviders: res?.connectedProviders || [],
+              balances: res?.balances || {},
+            });
+          } else {
+            setLivePricingByService({});
+            setCatalogMeta({ fundedProviders: [], connectedProviders: [], balances: {} });
+            setLiveCatalogError(`No live OTP stock available right now for ${selectedCountry.name}.`);
+          }
+          setIsLoadingLivePrices(false);
+        }
+      })
+      .catch((err) => {
+        if (isMounted) {
+          setLivePricingByService({});
+          setCatalogMeta({ fundedProviders: [], connectedProviders: [], balances: {} });
+          setLiveCatalogError(err?.message || 'Unable to reach live OTP pricing API.');
+          setIsLoadingLivePrices(false);
+        }
+      });
+    return () => { isMounted = false; };
+  }, [selectedCountry.code, selectedCountry.name, reloadNonce, providerConfigsVersion]);
 
   // Dynamically load Paystack Inline JS script
   useEffect(() => {
@@ -131,9 +182,9 @@ export default function VerifyPage() {
           continue;
         }
 
-        // Live check against SMSPool / supplier API
+        // Live check against supplier API (Hero-SMS / 5SIM)
         if (order.supplierOrderId) {
-          const checkRes = await checkSmsCodeOnSupplier(order.supplierOrderId);
+          const checkRes = await checkSmsCodeOnSupplier(order.supplierOrderId, order.supplierId);
           if (checkRes && checkRes.smsCode) {
             const actRef = doc(db, 'sms_activations', order.id);
             await updateDoc(actRef, {
@@ -155,10 +206,47 @@ export default function VerifyPage() {
     return () => clearInterval(timer);
   }, [userActivations, currentUser]);
 
-  // Filter services by category and search
-  const filteredServices = POPULAR_SMS_SERVICES.filter((s) => {
+  // Build strictly live carrier services list (no static price fallbacks)
+  const popularMetadataById = Object.fromEntries(
+    POPULAR_SMS_SERVICES.map((s) => [s.id === 'any_other' ? 'other' : s.id.toLowerCase(), s])
+  );
+
+  const liveServicesList = (() => {
+    const entries = Object.entries(livePricingByService || {});
+    if (entries.length === 0) return [];
+
+    const mapped = entries
+      .filter(([, info]) => Number(info?.stockCount || 0) > 0 && Number(info?.retailPriceUsd || 0) > 0)
+      .map(([rawKey, info]) => {
+        const keyLower = rawKey.toLowerCase();
+        const meta = popularMetadataById[keyLower] || (keyLower === 'x' ? popularMetadataById['twitter'] : null);
+        const prettyName = meta?.name || rawKey.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        return {
+          id: meta?.id || rawKey,
+          name: prettyName,
+          category: meta?.category || 'Others',
+          iconAsset: meta?.iconAsset || getServiceIconPath(rawKey),
+          wholesalePriceUsd: info.wholesalePriceUsd,
+          retailPriceUsd: info.retailPriceUsd,
+          stockCount: info.stockCount,
+          supplierId: info.supplierId || 'herosms',
+          supplierServiceCode: info.supplierServiceCode || null,
+          supplierCountryId: info.supplierCountryId || null,
+          fiveSimOperator: info.fiveSimOperator || null,
+          purchasable: info.purchasable !== false,
+          successRate: info.successRate || meta?.successRate || 0.96,
+          rank: meta?.rank || 999,
+        };
+      });
+
+    mapped.sort((a, b) => (a.rank - b.rank) || (b.stockCount - a.stockCount));
+    return mapped;
+  })();
+
+  // Filter live services by category and search
+  const filteredServices = liveServicesList.filter((s) => {
     if (selectedCategory === 'Others') {
-      if (s.id !== 'any_other') return false;
+      if (s.category !== 'Others' && s.id !== 'any_other' && s.id !== 'other') return false;
     } else if (selectedCategory !== 'All' && s.category !== selectedCategory) {
       return false;
     }
@@ -167,12 +255,11 @@ export default function VerifyPage() {
       const q = searchQuery.toLowerCase();
       return (
         s.name.toLowerCase().includes(q) ||
-        s.id.toLowerCase().includes(q) ||
-        (s.id === 'any_other' && ('other'.includes(q) || 'others'.includes(q) || 'any'.includes(q)))
+        s.id.toLowerCase().includes(q)
       );
     }
     return true;
-  });
+  }).slice(0, searchQuery.trim() ? 60 : 40);
 
   const activeOrders = userActivations.filter(
     (a) => a.status === 'waitingForSms' || a.status === 'waiting'
@@ -191,16 +278,22 @@ export default function VerifyPage() {
     setTimeout(() => setCopiedId(null), 2500);
   };
 
-  // Calculate deterministic retail price matching Flutter mobile app formula: (wholesale * 1.45 + 0.15)
+  const getLiveServiceInfo = (service) => {
+    if (!service) return null;
+    const id = String(service.id || '').toLowerCase();
+    return (
+      livePricingByService[id] ||
+      (id === 'any_other' ? livePricingByService['other'] : null) ||
+      (id === 'twitter' ? livePricingByService['twitter'] || livePricingByService['x'] : null)
+    );
+  };
+
   const getRetailPrice = (service) => {
-    if (!service) return 0.80;
-    if (service.wholesalePriceUsd) {
-      return calculateSmsRetailPrice(service.wholesalePriceUsd);
-    }
-    if (service.basePriceUsd) {
-      return calculateSmsRetailPrice(service.basePriceUsd);
-    }
-    return 0.80;
+    if (!service) return 1.50;
+    if (service.retailPriceUsd) return service.retailPriceUsd;
+    const live = getLiveServiceInfo(service);
+    if (live?.retailPriceUsd) return live.retailPriceUsd;
+    return calculateSmsRetailPrice(service.wholesalePriceUsd || 0.40);
   };
 
   const handleOpenCheckout = (service) => {
@@ -218,20 +311,22 @@ export default function VerifyPage() {
     setIsOrdering(true);
     setActionError('');
 
-    const retailPrice = getRetailPrice(selectedServiceToOrder);
+    const rawRetailPrice = getRetailPrice(selectedServiceToOrder);
+    const { discountUsd, payableUsd: retailPrice } = calculateReferralDiscount(userProfile, rawRetailPrice);
     const retailPriceGhs = convertUsdToGhs(retailPrice);
-    const hasSufficientWallet = walletBalance >= retailPrice;
+    const hasSufficientWallet = retailPrice <= 0 || walletBalance >= retailPrice;
 
     try {
-      // 1. Universal Wallet-First Payment (matches lib/features/numbers/screens/sms_verification_marketplace_screen.dart)
+      // 1. Universal Wallet-First / Full-Bonus Payment
       if (hasSufficientWallet) {
         const order = await orderSmsActivation({
           userId: currentUser.uid,
           userEmail: currentUser.email,
           service: selectedServiceToOrder,
           country: selectedCountry,
-          retailPriceUsd: retailPrice,
+          retailPriceUsd: rawRetailPrice,
           paymentMethod: 'wallet',
+          discountUsd,
         });
 
         setCheckoutModalOpen(false);
@@ -245,7 +340,13 @@ export default function VerifyPage() {
         return;
       }
 
-      // 2. Insufficient Wallet Balance -> Launch Paystack Inline Checkout (Card / Mobile Money)
+      // 2. Insufficient Wallet Balance -> Precheck live carrier stock BEFORE charging Paystack
+      await precheckOtpPurchase({
+        service: selectedServiceToOrder,
+        country: selectedCountry,
+        expectedRetailUsd: rawRetailPrice,
+      });
+
       const paystackConfig = getActiveProviderConfig('paystack');
       const publicKey = paystackConfig?.apiKey || LIVE_PAYSTACK_PUBLIC_KEY;
 
@@ -285,10 +386,11 @@ export default function VerifyPage() {
                   userEmail: currentUser.email,
                   service: selectedServiceToOrder,
                   country: selectedCountry,
-                  retailPriceUsd: retailPrice,
+                  retailPriceUsd: rawRetailPrice,
                   paymentMethod: 'paystack',
                   paystackReference: response.reference || initResult.reference,
                   amountInGhs: initResult.amountGhs,
+                  discountUsd,
                 });
 
                 setCheckoutModalOpen(false);
@@ -301,7 +403,14 @@ export default function VerifyPage() {
                 });
               } catch (err) {
                 console.error('[Paystack SMS Provision Error]', err);
-                setActionError(`Activation provisioning error: ${err.message}`);
+                setActionError(
+                  err?.autoRefundedToWallet
+                    ? err.message
+                    : `Activation provisioning error: ${err.message}`
+                );
+                if (err?.autoRefundedToWallet) {
+                  setReloadNonce((n) => n + 1);
+                }
               } finally {
                 setIsOrdering(false);
               }
@@ -313,6 +422,16 @@ export default function VerifyPage() {
         });
         handler.openIframe();
       } else if (initResult.authorizationUrl) {
+        savePendingPaystackOrder(initResult.reference, {
+          kind: 'sms',
+          userId: currentUser.uid,
+          userEmail: currentUser.email,
+          service: selectedServiceToOrder,
+          country: selectedCountry,
+          retailPriceUsd: rawRetailPrice,
+          amountInGhs: initResult.amountGhs,
+          discountUsd,
+        });
         window.location.href = initResult.authorizationUrl;
       } else {
         throw new Error('Paystack gateway could not be loaded.');
@@ -339,19 +458,101 @@ export default function VerifyPage() {
   };
 
   return (
-    <div className="py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-      {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+    <div className={isMobile ? 'min-h-screen bg-[#090D16] text-slate-100' : 'py-10 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto'}>
+      {isMobile ? (
+        <>
+          <MobileAppBar
+            showBack={false}
+            title="Verify"
+            actions={
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setCountryDropdownOpen(!countryDropdownOpen)}
+                  className="px-3 py-1.5 rounded-xl bg-[#131D31] border border-[#1E293B] text-xs font-bold text-white flex items-center gap-1.5"
+                >
+                  <span>{selectedCountry.flag}</span>
+                  <span>{selectedCountry.code}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                </button>
+                {countryDropdownOpen && (
+                  <div className="absolute right-0 mt-2 w-60 bg-[#131D31] border border-[#1E293B] rounded-2xl shadow-2xl p-2 z-50">
+                    <div className="px-2.5 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      Select Number Country
+                    </div>
+                    {POPULAR_COUNTRIES.filter((c) => ['US', 'GB', 'CA', 'DE'].includes(c.code)).map((c) => (
+                      <button
+                        key={c.code}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCountry(c);
+                          setCountryDropdownOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between ${
+                          selectedCountry.code === c.code
+                            ? 'bg-brand-500/20 text-brand-400'
+                            : 'text-slate-200 hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span className="text-base">{c.flag}</span>
+                          <span>{c.name}</span>
+                        </span>
+                        <span className="font-mono text-slate-400">{c.prefix}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            }
+          />
+          {/* Flutter-style 2-Segment TabBar */}
+          <div className="grid grid-cols-2 border-b border-[#1E293B] bg-[#090D16] sticky top-14 z-20">
+            <button
+              type="button"
+              onClick={() => setActiveTab('marketplace')}
+              className={`py-3 text-xs font-bold border-b-2 transition-colors ${
+                activeTab === 'marketplace'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-slate-400'
+              }`}
+            >
+              Service Marketplace
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('active')}
+              className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                activeTab === 'active'
+                  ? 'border-brand-500 text-brand-400'
+                  : 'border-transparent text-slate-400'
+              }`}
+            >
+              <span>Active Orders</span>
+              {activeOrders.length > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-500 text-white">
+                  {activeOrders.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </>
+      ) : (
+        /* Page Header (Desktop) */
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 text-xs font-bold uppercase tracking-wider mb-3">
-            <Zap className="w-3.5 h-3.5" />
-            Instant SMS OTP Verification • 100% Money-Back Guarantee
+            <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+            SMS OTP Verification • Auto Wallet Refund if No SMS
           </div>
           <h1 className="text-3xl sm:text-5xl font-display font-extrabold text-white tracking-tight">
             Verify <span className="text-brand-500">(Quick OTP)</span>
           </h1>
           <p className="mt-3 text-base sm:text-lg text-slate-300 max-w-2xl">
-            Get disposable virtual numbers for WhatsApp, Telegram, OpenAI, Google, and 100+ platforms. Auto-refunds if no code arrives within 15 minutes.
+            Get single-use virtual numbers for WhatsApp, Telegram, OpenAI, Google, and supported platforms. Automatic Simsdey wallet credit if no SMS arrives within 15 minutes.
+          </p>
+          <p className="mt-2 text-xs text-slate-400 max-w-2xl">
+            Notice: Simsdey is an independent telecom service provider and is not affiliated with or endorsed by listed third-party apps. Brand names and icons identify verification compatibility only.
           </p>
         </div>
 
@@ -374,18 +575,17 @@ export default function VerifyPage() {
                 <div className="px-3 py-1 text-xs font-bold text-slate-400 uppercase tracking-wider">
                   Select Phone Number Country
                 </div>
-                {POPULAR_COUNTRIES.map((c) => (
+                {POPULAR_COUNTRIES.filter((c) => ['US', 'GB', 'CA', 'DE'].includes(c.code)).map((c) => (
                   <button
                     key={c.code}
                     onClick={() => {
                       setSelectedCountry(c);
                       setCountryDropdownOpen(false);
                     }}
-                    className={`w-full px-3 py-2 rounded-lg text-left text-sm font-semibold flex items-center justify-between transition-colors ${
-                      selectedCountry.code === c.code
+                    className={`w-full px-3 py-2 rounded-lg text-left text-sm font-semibold flex items-center justify-between transition-colors ${selectedCountry.code === c.code
                         ? 'bg-brand-500/20 text-brand-400'
                         : 'text-slate-300 hover:bg-obsidian-surface hover:text-white'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <span className="text-lg">{c.flag}</span>
@@ -402,21 +602,19 @@ export default function VerifyPage() {
           <div className="flex bg-obsidian-card border border-obsidian-border rounded-xl p-1">
             <button
               onClick={() => setActiveTab('marketplace')}
-              className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${
-                activeTab === 'marketplace'
+              className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === 'marketplace'
                   ? 'bg-brand-500 text-obsidian-bg shadow-md'
                   : 'text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               Services Catalog
             </button>
             <button
               onClick={() => setActiveTab('active')}
-              className={`px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-all ${
-                activeTab === 'active'
+              className={`px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-all ${activeTab === 'active'
                   ? 'bg-brand-500 text-obsidian-bg shadow-md'
                   : 'text-slate-400 hover:text-white'
-              }`}
+                }`}
             >
               <span>Live Activations</span>
               {activeOrders.length > 0 && (
@@ -428,8 +626,10 @@ export default function VerifyPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* VIEW: LIVE ACTIVATIONS */}
+      <div className={isMobile ? 'px-4 py-4 max-w-lg mx-auto' : ''}>
       {activeTab === 'active' && (
         <div className="space-y-6 mb-12">
           <div className="flex items-center justify-between">
@@ -447,7 +647,7 @@ export default function VerifyPage() {
 
           {userActivations.length === 0 ? (
             <div className="p-12 text-center rounded-2xl bg-obsidian-card border border-obsidian-border">
-              <Clock className="w-12 h-12 text-slate-600 mx-auto mb-4" />
+              <Clock className="w-12 h-12 text-slate-400 mx-auto mb-4" aria-hidden="true" />
               <h3 className="text-lg font-bold text-white">No Verification Sessions Active</h3>
               <p className="text-sm text-slate-400 mt-1 max-w-md mx-auto">
                 You haven't ordered any temporary SMS verification numbers yet. Select a service from the catalog to get started.
@@ -470,13 +670,12 @@ export default function VerifyPage() {
                 return (
                   <div
                     key={item.id}
-                    className={`p-6 rounded-2xl border transition-all ${
-                      isCompleted
+                    className={`p-6 rounded-2xl border transition-all ${isCompleted
                         ? 'bg-brand-500/5 border-brand-500/40 shadow-xl shadow-brand-500/10'
                         : isWaiting
-                        ? 'bg-obsidian-card border-amber-500/40 shadow-lg'
-                        : 'bg-obsidian-card border-obsidian-border opacity-75'
-                    }`}
+                          ? 'bg-obsidian-card border-amber-500/40 shadow-lg'
+                          : 'bg-obsidian-card border-obsidian-border opacity-75'
+                      }`}
                   >
                     <div className="flex items-start justify-between">
                       <div className="flex items-center gap-3">
@@ -519,7 +718,7 @@ export default function VerifyPage() {
                       )}
                       {isCancelled && (
                         <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-800 text-slate-400 border border-slate-700">
-                          {item.status === 'refunded' ? '100% Refunded' : 'Cancelled'}
+                          {item.status === 'refunded' ? 'Refunded' : 'Cancelled'}
                         </span>
                       )}
                     </div>
@@ -619,16 +818,31 @@ export default function VerifyPage() {
       {activeTab === 'marketplace' && (
         <>
           {/* Controls: Search & Categories */}
+          {isAdmin && catalogMeta.connectedProviders.includes('herosms') && Number(catalogMeta.balances?.herosms ?? 0) < 0.15 && (
+            <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-200 leading-relaxed">
+                <span className="font-extrabold text-amber-300 block mb-0.5">
+                  Admin Action Required: Hero-SMS Connected (Balance: ${Number(catalogMeta.balances?.herosms ?? 0).toFixed(2)} USD)
+                </span>
+                Live Hero-SMS prices &amp; physical SIM stock are loading properly, but purchases are safely paused until you add funds to your <a href="https://hero-sms.io" target="_blank" rel="noreferrer" className="underline font-bold text-white">hero-sms.io</a> account.
+              </div>
+            </div>
+          )}
           <div className="space-y-4 mb-8">
             {/* Search Input */}
             <div className="relative max-w-xl">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" aria-hidden="true" />
+              <label htmlFor="verify-service-search" className="sr-only">
+                Search SMS verification service
+              </label>
               <input
+                id="verify-service-search"
                 type="text"
                 placeholder="Search service (e.g. WhatsApp, Telegram, ChatGPT, Google)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-12 pr-4 py-3 rounded-xl bg-obsidian-card border border-obsidian-border text-white text-sm placeholder:text-slate-500 focus:outline-none focus:border-brand-500 transition-colors"
+                className="w-full pl-12 pr-4 py-3 rounded-xl bg-obsidian-card border border-obsidian-border text-white text-sm placeholder:text-slate-400 focus:outline-none focus:border-brand-500 transition-colors"
               />
             </div>
 
@@ -638,11 +852,10 @@ export default function VerifyPage() {
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
-                    selectedCategory === cat
+                  className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${selectedCategory === cat
                       ? 'bg-brand-500 text-obsidian-bg shadow-md shadow-brand-500/20 font-extrabold'
                       : 'bg-obsidian-card text-slate-400 hover:text-white hover:bg-slate-800 border border-obsidian-border'
-                  }`}
+                    }`}
                 >
                   {cat}
                 </button>
@@ -651,70 +864,104 @@ export default function VerifyPage() {
           </div>
 
           {/* Services Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {filteredServices.map((service) => (
-              <div
-                key={service.id}
-                className="p-5 rounded-2xl bg-obsidian-card border border-obsidian-border hover:border-brand-500/40 transition-all hover:-translate-y-1 group shadow-lg flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-start justify-between mb-4">
-                    <div className="w-12 h-12 rounded-2xl bg-obsidian-surface border border-obsidian-border flex items-center justify-center p-2.5 group-hover:scale-110 transition-transform shadow-inner">
-                      <img
-                        src={service.iconAsset || getServiceIconPath(service.id)}
-                        alt={service.name}
-                        className="w-full h-full object-contain"
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = '/icons/services/any_other.png';
-                        }}
-                      />
-                    </div>
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-brand-500/10 text-brand-400 border border-brand-500/30">
-                      {(service.successRate * 100).toFixed(0)}% Success
-                    </span>
-                  </div>
-
-                  <h3 className="text-base font-bold text-white group-hover:text-brand-400 transition-colors">
-                    {service.name}
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1">
-                    {selectedCountry.flag} {selectedCountry.name} ({selectedCountry.prefix})
-                  </p>
-                </div>
-
-                <div className="mt-6 pt-4 border-t border-obsidian-border flex items-center justify-between">
+          {isLoadingLivePrices ? (
+            <div className="py-20 text-center bg-obsidian-card rounded-2xl border border-obsidian-border">
+              <RefreshCw className="w-8 h-8 text-brand-400 animate-spin mx-auto mb-3" />
+              <p className="text-sm font-bold text-slate-300">Loading live OTP prices & carrier stock...</p>
+            </div>
+          ) : filteredServices.length > 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {filteredServices.map((service) => (
+                <div
+                  key={service.id}
+                  className="p-5 rounded-2xl bg-obsidian-card border border-obsidian-border hover:border-brand-500/40 transition-all hover:-translate-y-1 group shadow-lg flex flex-col justify-between"
+                >
                   <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
-                      Price / OTP
-                    </span>
-                    <span className="text-lg font-extrabold text-white">
-                      {formatPrice(getRetailPrice(service))}
-                    </span>
-                    <span className="text-[10px] text-slate-400 font-mono block">
-                      ≈ {formatGhs(convertUsdToGhs(getRetailPrice(service)))}
-                    </span>
+                    <div className="flex items-start justify-between mb-4">
+                      <div className="w-12 h-12 rounded-2xl bg-obsidian-surface border border-obsidian-border flex items-center justify-center p-2.5 group-hover:scale-110 transition-transform shadow-inner">
+                        <img
+                          src={service.iconAsset || getServiceIconPath(service.id)}
+                          alt={service.name}
+                          className="w-full h-full object-contain"
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = '/icons/services/any_other.png';
+                          }}
+                        />
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-brand-500/10 text-brand-400 border border-brand-500/30">
+                          {(service.successRate * 100).toFixed(0)}% Success
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-400 font-mono">
+                          {Number(service.stockCount || 0).toLocaleString()} live stock
+                        </span>
+                      </div>
+                    </div>
+
+                    <h3 className="text-base font-bold text-white group-hover:text-brand-400 transition-colors">
+                      {service.name}
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {selectedCountry.flag} {selectedCountry.name} ({selectedCountry.prefix})
+                    </p>
                   </div>
 
-                  <button
-                    onClick={() => handleOpenCheckout(service)}
-                    className="px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold hover:bg-brand-400 transition-all text-xs flex items-center gap-1.5 shadow-md shadow-brand-500/10"
-                  >
-                    <span>Get Number</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+                  <div className="mt-6 pt-4 border-t border-obsidian-border flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                        Price / OTP
+                      </span>
+                      <span className="text-lg font-extrabold text-white">
+                        {formatPrice(getRetailPrice(service))}
+                      </span>
+                      <span className="text-[10px] text-slate-400 font-mono block">
+                        ≈ {formatGhs(convertUsdToGhs(getRetailPrice(service)))}
+                      </span>
+                    </div>
 
-          {filteredServices.length === 0 && (
-            <div className="text-center py-16 bg-obsidian-card rounded-2xl border border-obsidian-border">
-              <AlertCircle className="w-10 h-10 text-slate-500 mx-auto mb-3" />
-              <h3 className="text-base font-bold text-white">No services found</h3>
+                    <button
+                      onClick={() => handleOpenCheckout(service)}
+                      className="px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold hover:bg-brand-400 transition-all text-xs flex items-center gap-1.5 shadow-md shadow-brand-500/10"
+                    >
+                      <span>Get Number</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-center py-16 bg-obsidian-card rounded-2xl border border-obsidian-border px-6">
+              <AlertCircle className="w-10 h-10 text-slate-400 mx-auto mb-3" aria-hidden="true" />
+              <h3 className="text-base font-bold text-white">
+                {liveCatalogError || 'No matching live services available'}
+              </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Try searching for another keyword or select the "All" category.
+                Try another country, search query, or refresh live carrier inventory.
               </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {['US', 'GB', 'CA', 'GH', 'NG', 'DE'].map((code) => {
+                  const target = POPULAR_COUNTRIES.find((c) => c.code === code);
+                  if (!target || target.code === selectedCountry.code) return null;
+                  return (
+                    <button
+                      key={code}
+                      onClick={() => setSelectedCountry(target)}
+                      className="px-3 py-1.5 rounded-xl bg-obsidian-surface border border-obsidian-border hover:border-brand-500/50 text-xs font-bold text-slate-200 transition-colors"
+                    >
+                      {target.flag} Try {target.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="mt-4 px-4 py-2 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-colors inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Live Stock</span>
+              </button>
             </div>
           )}
         </>
@@ -725,7 +972,9 @@ export default function VerifyPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="w-full max-w-md bg-obsidian-card border border-obsidian-border rounded-3xl p-6 sm:p-8 shadow-2xl relative">
             <button
+              type="button"
               onClick={() => setCheckoutModalOpen(false)}
+              aria-label="Close OTP verification checkout modal"
               className="absolute top-5 right-5 text-slate-400 hover:text-white"
             >
               <XCircle className="w-6 h-6" />
@@ -753,9 +1002,11 @@ export default function VerifyPage() {
 
             {/* Receipt Breakdown & Payment Method Selection */}
             {(() => {
-              const currentRetailPrice = getRetailPrice(selectedServiceToOrder);
+              const rawRetailPrice = getRetailPrice(selectedServiceToOrder);
+              const { discountUsd, payableUsd: currentRetailPrice, meetsMinimumOrder } = calculateReferralDiscount(userProfile, rawRetailPrice);
+              const hasWelcomeCredit = Number(userProfile?.referralBonusCredit || 0) > 0;
               const currentGhs = convertUsdToGhs(currentRetailPrice);
-              const hasSufficientWallet = walletBalance >= currentRetailPrice;
+              const hasSufficientWallet = currentRetailPrice <= 0 || walletBalance >= currentRetailPrice;
 
               return (
                 <>
@@ -777,9 +1028,20 @@ export default function VerifyPage() {
                       <span className="font-bold text-brand-400">15 Minutes Countdown</span>
                     </div>
                     <div className="flex justify-between text-sm">
-                      <span className="text-slate-400">Money-Back Guarantee:</span>
-                      <span className="font-bold text-brand-400">100% Auto-Refund if no SMS</span>
+                      <span className="text-slate-400">SMS Protection:</span>
+                      <span className="font-bold text-brand-400">Auto Wallet Credit if no SMS</span>
                     </div>
+                    {discountUsd > 0 && (
+                      <div className="flex justify-between text-sm">
+                        <span className="text-emerald-400 font-semibold">Referral Welcome Bonus:</span>
+                        <span className="font-bold text-emerald-400">-{formatPrice(discountUsd)}</span>
+                      </div>
+                    )}
+                    {discountUsd === 0 && hasWelcomeCredit && !meetsMinimumOrder && (
+                      <div className="text-[11px] font-medium text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-2">
+                        Your {formatPrice(WELCOME_BONUS_USD)} welcome bonus unlocks on orders of ${MIN_REFERRAL_ORDER_USD.toFixed(0)}+ (kept safe for later).
+                      </div>
+                    )}
                     <div className="pt-2 border-t border-obsidian-border flex justify-between items-center text-base">
                       <span className="font-bold text-white">Total Amount:</span>
                       <div className="text-right">
@@ -830,6 +1092,17 @@ export default function VerifyPage() {
 
                   {/* Order Buttons */}
                   <div className="mt-6 flex flex-col gap-3">
+                    <p className="text-[11px] text-slate-300 text-center leading-relaxed">
+                      By ordering, you agree to our{' '}
+                      <Link to="/terms" onClick={() => setCheckoutModalOpen(false)} className="text-brand-400 underline hover:text-brand-300">
+                        Terms
+                      </Link>{' '}
+                      &amp;{' '}
+                      <Link to="/refund-policy" onClick={() => setCheckoutModalOpen(false)} className="text-brand-400 underline hover:text-brand-300">
+                        Refund Policy
+                      </Link>
+                      .
+                    </p>
                     <button
                       disabled={isOrdering}
                       onClick={handleConfirmOrder}
@@ -839,6 +1112,11 @@ export default function VerifyPage() {
                         <>
                           <RefreshCw className="w-5 h-5 animate-spin" />
                           <span>Connecting to SMS Provider...</span>
+                        </>
+                      ) : currentRetailPrice <= 0 ? (
+                        <>
+                          <Zap className="w-5 h-5" />
+                          <span>Claim Free with Referral Bonus</span>
                         </>
                       ) : hasSufficientWallet ? (
                         <>
@@ -868,6 +1146,7 @@ export default function VerifyPage() {
 
       {/* Auth Modal */}
       <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      </div>
     </div>
   );
 }

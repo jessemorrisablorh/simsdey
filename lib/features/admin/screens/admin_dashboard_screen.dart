@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/countries.dart';
+import '../../../core/services/ga4_report_service.dart';
 import '../../../core/services/provider_balance_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
@@ -24,6 +25,7 @@ class AdminDashboardScreen extends ConsumerWidget {
     final analytics = ref.watch(adminAnalyticsProvider);
     final profitAsync = ref.watch(adminProfitStreamProvider);
     final balancesAsync = ref.watch(providerBalancesStreamProvider);
+    final ga4Async = ref.watch(adminGa4ReportProvider);
     final usersAsync = ref.watch(adminUsersStreamProvider);
     final users = usersAsync.value ?? const <UserModel>[];
     final theme = Theme.of(context);
@@ -327,6 +329,10 @@ class AdminDashboardScreen extends ConsumerWidget {
           _buildUserDemographicsCard(context, users, isDark),
           const SizedBox(height: 24),
 
+          // Google Analytics 4 (Web + iOS + Android) Card
+          _buildGa4AnalyticsCard(context, ref, ga4Async, isDark),
+          const SizedBox(height: 24),
+
           // Platform Health & Provider Gateway Status
           Container(
             padding: const EdgeInsets.all(16),
@@ -412,17 +418,10 @@ class AdminDashboardScreen extends ConsumerWidget {
                 ),
                 const Divider(height: 18),
                 _buildProviderStatusRow(
-                  name: 'SMSPool / 5SIM Wholesale Activations',
+                  name: 'Hero-SMS / 5SIM Activations',
                   service: 'On-Demand SMS Verification & Routing',
                   status: 'Active (Production)',
                   statusColor: AppColors.success,
-                ),
-                const Divider(height: 18),
-                _buildProviderStatusRow(
-                  name: 'Twilio Cloud Communications',
-                  service: 'Virtual Numbers & Fallback Voice',
-                  status: 'Configured (Standby)',
-                  statusColor: AppColors.warning,
                 ),
               ],
             ),
@@ -1358,12 +1357,8 @@ class AdminDashboardScreen extends ConsumerWidget {
       case 'esim_access':
       case 'esimaccess':
         return 'Log in to your eSIM Access developer console. Navigate to Finance > Recharge to add account credits for live eSIM profile generation.';
-      case 'smspool':
-        return 'Log in to SMSPool and deposit credits using Credit Card, Cryptocurrencies, or Binance Pay to maintain active OTP phone number availability.';
       case '5sim':
         return 'Log in to 5SIM and top up your account balance via Bank Card, Qiwi, or Crypto for multi-supplier failover.';
-      case 'twilio':
-        return 'Open Twilio Billing console. You can add a manual payment or enable Auto-Recharge so Twilio automatically charges your card when balance falls below your threshold.';
       case 'telnyx':
         return 'Open Telnyx Mission Control (portal.telnyx.com). Under Billing, top up account credits or enable auto-recharge for high-margin virtual numbers & SMS.';
       case 'paystack':
@@ -1683,6 +1678,272 @@ class AdminDashboardScreen extends ConsumerWidget {
                 ),
               ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGa4AnalyticsCard(
+    BuildContext context,
+    WidgetRef ref,
+    AsyncValue<Ga4ReportData> ga4Async,
+    bool isDark,
+  ) {
+    final report = ga4Async.value;
+    final isLoading = ga4Async.isLoading;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkCard : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withAlpha(24),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.analytics_outlined, color: AppColors.primary, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Google Analytics 4 (Web & Mobile)',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      'Property ${report?.propertyId ?? '571571755'} • Unified GA4 Telemetry',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: 'Refresh GA4 Metrics',
+                onPressed: isLoading
+                    ? null
+                    : () => ref.invalidate(adminGa4ReportProvider),
+                icon: isLoading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 19),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (isLoading && report == null)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else if (report != null && report.status) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColors.success.withAlpha(20),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.fiber_manual_record, color: AppColors.success, size: 8),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      '${report.realtimeActiveUsers} active user${report.realtimeActiveUsers == 1 ? '' : 's'} right now',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.success,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 680 ? 4 : 2;
+                return GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: cols,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  childAspectRatio: cols == 4 ? 1.65 : 1.75,
+                  children: [
+                    _buildGa4StatTile('Users (7d)', '${report.summary7d.activeUsers}', '${report.summary7d.sessions} sessions', isDark),
+                    _buildGa4StatTile('Users (30d)', '${report.summary30d.activeUsers}', '${report.summary30d.sessions} sessions', isDark),
+                    _buildGa4StatTile('Views (30d)', '${report.summary30d.screenPageViews}', '${report.summary30d.eventCount} events', isDark),
+                    _buildGa4StatTile('Purchases (30d)', '${report.summary30d.conversions}', 'eSIM, Numbers & OTP', isDark),
+                  ],
+                );
+              },
+            ),
+            if (report.platforms.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              const Text(
+                'Platforms (30d)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              const SizedBox(height: 8),
+              ...report.platforms.map((p) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            p.name.toUpperCase(),
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${p.primaryCount} users • ${p.secondaryCount} sess',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )),
+            ],
+            if (report.topPages.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Top Pages & Screens (30d)',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+              ),
+              const SizedBox(height: 8),
+              ...report.topPages.take(5).map((p) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            p.name,
+                            style: GoogleFonts.jetBrainsMono(fontSize: 11.5),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${p.primaryCount} views',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )),
+            ],
+          ] else ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withAlpha(20),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.warning.withAlpha(70)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.info_outline_rounded, color: AppColors.warning, size: 18),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      report?.message.isNotEmpty == true
+                          ? report!.message
+                          : 'Place your GA4 service account key on the server to display live analytics.',
+                      style: const TextStyle(fontSize: 12, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGa4StatTile(String label, String value, String sub, bool isDark) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkBg : Colors.grey[50],
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            sub,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ],
       ),
     );

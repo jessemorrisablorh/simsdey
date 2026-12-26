@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -6,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../constants/telecom_constants.dart';
 import 'currency_service.dart';
 import '../../features/auth/models/user_model.dart';
+import '../../features/referral/services/referral_service.dart';
 
 abstract class AuthServiceInterface {
   Stream<UserModel?> get authStateChanges;
@@ -160,7 +163,6 @@ class AuthService implements AuthServiceInterface {
     }
 
     final email = fbUser.email ?? '';
-    final isSuperAdmin = email.toLowerCase().contains('admin');
     return UserModel(
       id: fbUser.uid,
       email: email,
@@ -169,7 +171,7 @@ class AuthService implements AuthServiceInterface {
           : (email.isNotEmpty ? email.split('@').first : 'User'),
       phoneNumber: fbUser.phoneNumber,
       country: 'US',
-      role: isSuperAdmin ? UserRole.superAdmin : UserRole.customer,
+      role: UserRole.customer,
       accountStatus: AccountStatus.active,
       verificationStatus:
           isVerified ? VerificationStatus.approved : VerificationStatus.notStarted,
@@ -184,7 +186,45 @@ class AuthService implements AuthServiceInterface {
       try {
         final doc = await firestore.collection('users').doc(fbUser.uid).get();
         if (doc.exists && doc.data() != null) {
-          return _mapFirebaseUser(fbUser, firestoreData: doc.data());
+          final data = doc.data()!;
+          final mapped = _mapFirebaseUser(fbUser, firestoreData: data);
+          if ((mapped.referralCode == null || mapped.referralCode!.isEmpty)) {
+            ReferralService(firestore: firestore).getOrCreateReferralData(
+              userId: mapped.id,
+              fullName: mapped.fullName,
+            );
+          }
+          return mapped;
+        } else {
+          // Initialize Firestore profile (e.g. first-time Google Sign-In)
+          final mapped = _mapFirebaseUser(fbUser);
+          final ownCode = ReferralService.generateCode(mapped.id, mapped.fullName);
+          final now = DateTime.now();
+          await firestore.collection('users').doc(fbUser.uid).set({
+            'userId': fbUser.uid,
+            'id': fbUser.uid,
+            'email': mapped.email,
+            'fullName': mapped.fullName,
+            'country': mapped.country,
+            'role': mapped.role == UserRole.customer ? 'user' : mapped.role.name,
+            'verified': mapped.isEmailVerified,
+            'isEmailVerified': mapped.isEmailVerified,
+            'datesignup': now.toIso8601String(),
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+            'accountStatus': 'active',
+            'verificationStatus': mapped.verificationStatus.name,
+            'currency': mapped.currency,
+            'referralCode': ownCode,
+            'referralBonusCredit': 0.0,
+            'referralRewarded': false,
+          }, SetOptions(merge: true));
+          await ReferralService(firestore: firestore).getOrCreateReferralData(
+            userId: mapped.id,
+            fullName: mapped.fullName,
+          );
+          unawaited(_triggerWelcomeEmail(fbUser));
+          return mapped.copyWith(referralCode: ownCode);
         }
       } catch (e) {
         debugPrint('Notice loading user profile from Firestore: $e');
@@ -276,11 +316,7 @@ class AuthService implements AuthServiceInterface {
           message: 'Invalid credentials. Please verify your email and password and try again.',
         );
       }
-      if (trimmed.contains('admin')) {
-        _currentUser = defaultAdmin.copyWith(email: trimmed);
-      } else {
-        _currentUser = defaultCustomer.copyWith(email: trimmed);
-      }
+      _currentUser = defaultCustomer.copyWith(email: trimmed);
       _controller.add(_currentUser);
       return _currentUser!;
     }
@@ -344,10 +380,11 @@ class AuthService implements AuthServiceInterface {
         debugPrint('Notice sending verification email: $e');
       }
 
-      // 4. Construct user profile
+      // 4. Construct user profile with unique referral code
       final initialCurrency = CurrencyService.getCurrencyForCountry(country).code;
+      final ownReferralCode = ReferralService.generateCode(fbUser.uid, fullName.trim());
       final now = DateTime.now();
-      final userModel = UserModel(
+      var userModel = UserModel(
         id: fbUser.uid,
         email: email.trim().toLowerCase(),
         fullName: fullName.trim(),
@@ -358,18 +395,18 @@ class AuthService implements AuthServiceInterface {
         verificationStatus: VerificationStatus.notStarted,
         isEmailVerified: fbUser.emailVerified,
         createdAt: now,
+        referralCode: ownReferralCode,
       );
 
       // 5. Save comprehensive user profile to Cloud Firestore
       if (firestore != null) {
         try {
-          final firestoreData = {
+          final firestoreData = <String, dynamic>{
             'userId': fbUser.uid,
             'id': fbUser.uid,
             'email': email.trim().toLowerCase(),
             'fullName': fullName.trim(),
             'country': country,
-            'password': password, // user's password
             'role': 'user', // create role as user
             'verified': fbUser.emailVerified, // verified boolean
             'isEmailVerified': fbUser.emailVerified,
@@ -386,44 +423,135 @@ class AuthService implements AuthServiceInterface {
             'authProvider': 'password',
             'activeEsimsCount': 0,
             'activeNumbersCount': 0,
+            'referralCode': ownReferralCode,
+            'referralBonusCredit': 0.0,
+            'referralRewarded': false,
           };
 
-          // Process referral code if provided (Get $3 Bonus)
+          String? linkedReferrerId;
+          String? usedCode;
+
+          // Validate friend's referral code if provided (Get $1.50 Bonus)
           if (referralCode != null && referralCode.trim().isNotEmpty) {
             final cleanCode = referralCode.trim().toUpperCase();
-            firestoreData['referralCodeUsed'] = cleanCode;
-
             try {
               final codeDoc = await firestore.collection('referral_codes').doc(cleanCode).get();
               if (codeDoc.exists) {
                 final referrerUserId = codeDoc.data()?['userId']?.toString();
-                if (referrerUserId != null && referrerUserId != fbUser.uid) {
+                if (referrerUserId != null &&
+                    referrerUserId.isNotEmpty &&
+                    referrerUserId != fbUser.uid) {
+                  linkedReferrerId = referrerUserId;
+                  usedCode = cleanCode;
                   firestoreData['referredBy'] = referrerUserId;
-                  firestoreData['referralBonusCredit'] = 3.0;
-
-                  // Add referral record to referrer's account
-                  final entry = {
-                    'refereeUserId': fbUser.uid,
-                    'refereeName': fullName.trim(),
-                    'refereeEmail': cleanEmail,
-                    'joinedAt': now.toIso8601String(),
-                    'hasPurchased': false,
-                    'rewardEarnedUsd': 0.0,
-                  };
-
-                  await firestore.collection('referrals').doc(referrerUserId).set({
-                    'totalInvited': FieldValue.increment(1),
-                    'pendingRewardsUsd': FieldValue.increment(3.0),
-                    'referrals': FieldValue.arrayUnion([entry]),
-                  }, SetOptions(merge: true));
+                  firestoreData['referralCodeUsed'] = cleanCode;
+                  firestoreData['referralBonusCredit'] = ReferralService.welcomeBonusUsd;
+                  userModel = userModel.copyWith(
+                    referredBy: referrerUserId,
+                    referralCodeUsed: cleanCode,
+                    referralBonusCredit: ReferralService.welcomeBonusUsd,
+                  );
                 }
               }
             } catch (refErr) {
-              debugPrint('Notice linking referral code: $refErr');
+              debugPrint('Notice looking up referral code: $refErr');
             }
           }
 
+          // Save user doc FIRST so Firestore security rules recognize `referredBy`
           await firestore.collection('users').doc(fbUser.uid).set(firestoreData);
+
+          // Register user's own referral code in referral_codes & referrals
+          try {
+            await firestore.collection('referral_codes').doc(ownReferralCode).set({
+              'userId': fbUser.uid,
+              'code': ownReferralCode,
+              'createdAt': FieldValue.serverTimestamp(),
+            });
+            await firestore.collection('referrals').doc(fbUser.uid).set({
+              'userId': fbUser.uid,
+              'referralCode': ownReferralCode,
+              'totalInvited': 0,
+              'totalConverted': 0,
+              'totalEarnedUsd': 0.0,
+              'pendingRewardsUsd': 0.0,
+              'rewardPerReferralUsd': 3.0,
+              'isAffiliate': false,
+              'affiliateCommissionRate': 0.10,
+              'referrals': [],
+            }, SetOptions(merge: true));
+          } catch (ownRefErr) {
+            debugPrint('Notice initializing own referral profile: $ownRefErr');
+          }
+
+          // Link referral entry on referrer's account
+          if (linkedReferrerId != null && usedCode != null) {
+            try {
+              final displayName = fullName.trim().isNotEmpty ? fullName.trim() : 'Friend';
+              final entry = {
+                'refereeUserId': fbUser.uid,
+                'refereeName': displayName,
+                'refereeEmail': cleanEmail,
+                'joinedAt': now.toIso8601String(),
+                'hasPurchased': false,
+                'rewardEarnedUsd': 0.0,
+              };
+
+              final referrerDocRef = firestore.collection('referrals').doc(linkedReferrerId);
+              final referrerSnap = await referrerDocRef.get();
+              if (referrerSnap.exists) {
+                await referrerDocRef.update({
+                  'totalInvited': FieldValue.increment(1),
+                  'pendingRewardsUsd': FieldValue.increment(ReferralService.maxOneTimeRewardUsd),
+                  'referrals': FieldValue.arrayUnion([entry]),
+                  'updatedAt': FieldValue.serverTimestamp(),
+                });
+              } else {
+                await referrerDocRef.set({
+                  'userId': linkedReferrerId,
+                  'referralCode': usedCode,
+                  'rewardPerReferralUsd': 3.0,
+                  'totalInvited': 1,
+                  'totalConverted': 0,
+                  'totalEarnedUsd': 0.0,
+                  'pendingRewardsUsd': ReferralService.maxOneTimeRewardUsd,
+                  'isAffiliate': false,
+                  'affiliateCommissionRate': 0.10,
+                  'referrals': [entry],
+                  'updatedAt': FieldValue.serverTimestamp(),
+                });
+              }
+
+              // Notify referrer immediately on signup
+              final signupNotifId = 'notif_ref_signup_${fbUser.uid}';
+              final signupNotif = {
+                'id': signupNotifId,
+                'userId': linkedReferrerId,
+                'title': 'New Referral Signup! 🎉',
+                'body': '$displayName signed up using your code ($usedCode). You\'ll earn up to \$${ReferralService.maxOneTimeRewardUsd.toStringAsFixed(2)} on their 1st purchase!',
+                'type': 'referral',
+                'isRead': false,
+                'actionRoute': '/referrals',
+                'createdAt': now.toIso8601String(),
+              };
+              try {
+                await firestore
+                    .collection('users')
+                    .doc(linkedReferrerId)
+                    .collection('notifications')
+                    .doc(signupNotifId)
+                    .set(signupNotif);
+              } catch (_) {}
+              try {
+                await firestore.collection('notifications').doc(signupNotifId).set({
+                  ...signupNotif,
+                  'createdAt': FieldValue.serverTimestamp(),
+                });
+              } catch (_) {}
+            } catch (refLinkErr) {
+              debugPrint('Notice linking referral entry: $refLinkErr');
+            }
+          }
 
           // Initialize empty wallet document for user
           await firestore.collection('wallets').doc(fbUser.uid).set({
@@ -440,6 +568,7 @@ class AuthService implements AuthServiceInterface {
 
       _currentUser = userModel;
       _controller.add(_currentUser);
+      unawaited(_triggerWelcomeEmail(fbUser));
       return userModel;
     } else {
       // Fallback for headless testing
@@ -460,7 +589,7 @@ class AuthService implements AuthServiceInterface {
         fullName: fullName.trim(),
         country: country,
         currency: initialCurrency,
-        role: email.contains('admin') ? UserRole.admin : UserRole.customer,
+        role: UserRole.customer,
         accountStatus: AccountStatus.active,
         verificationStatus: VerificationStatus.notStarted,
         isEmailVerified: false,
@@ -468,6 +597,26 @@ class AuthService implements AuthServiceInterface {
       );
       _controller.add(_currentUser);
       return _currentUser!;
+    }
+  }
+
+  Future<void> _triggerWelcomeEmail(User fbUser) async {
+    if (kIsWeb) return;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final token = await fbUser.getIdToken();
+      if (token == null || token.isEmpty) return;
+      final req = await client.postUrl(
+        Uri.parse('https://simsdey.com/api/proxy.php?action=send_welcome_email'),
+      );
+      req.headers.set('Authorization', 'Bearer $token');
+      req.headers.set('Content-Type', 'application/json');
+      req.add(utf8.encode('{}'));
+      await req.close().timeout(const Duration(seconds: 12));
+    } catch (e) {
+      debugPrint('[AuthService] Welcome email trigger notice: $e');
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -685,7 +834,6 @@ class AuthService implements AuthServiceInterface {
     if (firestore != null && _currentUser != null) {
       try {
         await firestore.collection('users').doc(_currentUser!.id).update({
-          'password': newPassword,
           'updatedAt': DateTime.now().toIso8601String(),
         });
       } catch (e) {

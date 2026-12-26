@@ -1,4 +1,12 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/telecom_constants.dart';
+
+DateTime? _parseCallDateTime(dynamic value) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value != null) return DateTime.tryParse(value.toString());
+  return null;
+}
 
 class CallRecord {
   final String id;
@@ -51,12 +59,8 @@ class CallRecord {
         (e) => e.name == map['status'],
         orElse: () => CallStatus.ended,
       ),
-      startedAt: map['startedAt'] != null
-          ? DateTime.tryParse(map['startedAt'].toString()) ?? DateTime.now()
-          : DateTime.now(),
-      endedAt: map['endedAt'] != null
-          ? DateTime.tryParse(map['endedAt'].toString())
-          : null,
+      startedAt: _parseCallDateTime(map['startedAt']) ?? DateTime.now(),
+      endedAt: _parseCallDateTime(map['endedAt']),
       durationSeconds: (map['durationSeconds'] as num?)?.toInt() ?? 0,
       ratePerMinute: (map['ratePerMinute'] as num?)?.toDouble() ?? 0.03,
       totalCost: (map['totalCost'] as num?)?.toDouble() ?? 0.0,
@@ -95,6 +99,9 @@ class ActiveCallState {
   final bool isMuted;
   final bool isSpeakerOn;
   final double ratePerMinute;
+  final int? maxAllowedSeconds;
+  final int billedMinutes;
+  final double billedUsd;
 
   const ActiveCallState({
     required this.callId,
@@ -106,14 +113,26 @@ class ActiveCallState {
     this.durationSeconds = 0,
     this.isMuted = false,
     this.isSpeakerOn = false,
-    this.ratePerMinute = 0.03,
+    this.ratePerMinute = 0.05,
+    this.maxAllowedSeconds,
+    this.billedMinutes = 0,
+    this.billedUsd = 0.0,
   });
+
+  int? get remainingSecondsBeforeCutoff {
+    if (maxAllowedSeconds == null) return null;
+    final rem = maxAllowedSeconds! - durationSeconds;
+    return rem > 0 ? rem : 0;
+  }
 
   ActiveCallState copyWith({
     CallStatus? status,
     int? durationSeconds,
     bool? isMuted,
     bool? isSpeakerOn,
+    int? maxAllowedSeconds,
+    int? billedMinutes,
+    double? billedUsd,
   }) {
     return ActiveCallState(
       callId: callId,
@@ -126,6 +145,9 @@ class ActiveCallState {
       isMuted: isMuted ?? this.isMuted,
       isSpeakerOn: isSpeakerOn ?? this.isSpeakerOn,
       ratePerMinute: ratePerMinute,
+      maxAllowedSeconds: maxAllowedSeconds ?? this.maxAllowedSeconds,
+      billedMinutes: billedMinutes ?? this.billedMinutes,
+      billedUsd: billedUsd ?? this.billedUsd,
     );
   }
 }

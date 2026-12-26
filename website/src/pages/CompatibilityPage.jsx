@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
 import { CheckCircle2, XCircle, Search, Smartphone, HelpCircle, ArrowRight } from 'lucide-react';
-import { COMPATIBLE_DEVICES } from '../data/mockData';
+import { COMPATIBLE_DEVICES } from '../data/catalogConstants';
 import { Link } from 'react-router-dom';
+import useIsMobileViewport from '../hooks/useIsMobileViewport';
+import MobileAppBar from '../components/mobile/MobileAppBar';
 
 export default function CompatibilityPage() {
+  const isMobile = useIsMobileViewport();
   const [search, setSearch] = useState('');
 
   const filteredBrands = COMPATIBLE_DEVICES.map((group) => {
@@ -18,7 +21,9 @@ export default function CompatibilityPage() {
   }).filter(group => group.models.length > 0);
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
+    <div className={isMobile ? 'min-h-screen bg-[#090D16]' : ''}>
+      {isMobile && <MobileAppBar title="Device Compatibility" fallbackTo="/" />}
+    <div className={isMobile ? 'max-w-lg mx-auto px-4 py-5' : 'max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12'}>
       
       {/* Title */}
       <div className="text-center mb-10">
@@ -35,13 +40,17 @@ export default function CompatibilityPage() {
 
         {/* Search */}
         <div className="mt-8 max-w-lg mx-auto relative">
-          <Search className="w-5 h-5 text-slate-400 absolute left-4 top-3.5" />
+          <Search className="w-5 h-5 text-slate-400 absolute left-4 top-3.5" aria-hidden="true" />
+          <label htmlFor="device-compatibility-search" className="sr-only">
+            Search phone model or brand
+          </label>
           <input
+            id="device-compatibility-search"
             type="text"
             placeholder="Type your model (e.g. iPhone 15, Galaxy S23, Pixel 8...)"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-12 pr-4 py-3.5 rounded-2xl bg-obsidian-card border border-obsidian-border text-white text-sm placeholder:text-slate-500 focus:outline-none focus:border-brand-500 shadow-xl"
+            className="w-full pl-12 pr-4 py-3.5 rounded-2xl bg-obsidian-card border border-obsidian-border text-white text-sm placeholder:text-slate-400 focus:outline-none focus:border-brand-500 shadow-xl"
           />
         </div>
       </div>
@@ -97,6 +106,7 @@ export default function CompatibilityPage() {
         </Link>
       </div>
 
+    </div>
     </div>
   );
 }

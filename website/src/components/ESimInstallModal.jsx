@@ -23,29 +23,37 @@ export default function ESimInstallModal({ isOpen, onClose, order }) {
   const planName = order.planName || 'eSIM Data Plan';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div 
-        className="bg-obsidian-surface border border-obsidian-border rounded-[24px] max-w-md w-full p-6 relative shadow-2xl overflow-hidden"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="esim-install-heading"
+        className="bg-obsidian-surface border border-obsidian-border rounded-[24px] max-w-md w-full p-6 relative shadow-2xl overflow-y-auto max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-obsidian-border/70">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-xl bg-brand-500/10 text-brand-400 border border-brand-500/20">
-              <QrCode className="w-5 h-5" />
+              <QrCode className="w-5 h-5" aria-hidden="true" />
             </div>
             <div>
-              <h3 className="font-extrabold text-white text-base sm:text-lg leading-tight">
+              <h3 id="esim-install-heading" className="font-extrabold text-white text-base sm:text-lg leading-tight">
                 Install Your eSIM
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">
+              <p className="text-xs text-slate-300 mt-0.5 line-clamp-1">
                 {planName}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-obsidian-card transition-colors"
+            aria-label="Close eSIM install instructions modal"
+            className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-obsidian-card transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -79,8 +87,10 @@ export default function ESimInstallModal({ isOpen, onClose, order }) {
               <span className="text-xs font-semibold text-white font-mono">{smdpAddress}</span>
             </div>
             <button
+              type="button"
               onClick={() => handleCopy(smdpAddress, 'smdp')}
-              className="p-1.5 rounded-lg bg-obsidian-surface hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+              aria-label="Copy SM-DP+ address"
+              className="p-1.5 rounded-lg bg-obsidian-surface hover:bg-slate-700 text-slate-200 hover:text-white transition-colors"
               title="Copy SM-DP+"
             >
               {copiedField === 'smdp' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
@@ -94,8 +104,10 @@ export default function ESimInstallModal({ isOpen, onClose, order }) {
               <span className="text-xs font-semibold text-white font-mono truncate block">{activationCode}</span>
             </div>
             <button
+              type="button"
               onClick={() => handleCopy(activationCode, 'code')}
-              className="p-1.5 rounded-lg bg-obsidian-surface hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+              aria-label="Copy activation code"
+              className="p-1.5 rounded-lg bg-obsidian-surface hover:bg-slate-700 text-slate-200 hover:text-white transition-colors"
               title="Copy Activation Code"
             >
               {copiedField === 'code' ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}

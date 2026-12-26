@@ -1,0 +1,55 @@
+Options -Indexes
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Block hidden dotfiles (except .well-known for SSL renewals), git metadata, and internal json key stores
+  RewriteRule ^\.(?!well-known/) - [F,L]
+  RewriteRule (^|/)\.git(/|$) - [F,L]
+  RewriteRule (^|/)api/.*\.json$ - [F,L]
+
+  # Preserve Authorization, RT-AccessCode, and X-Firebase-Auth headers for CGI/PHP-FPM environments
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization},E=HTTP_RT_ACCESSCODE:%{HTTP:RT-AccessCode},E=HTTP_X_FIREBASE_AUTH:%{HTTP:X-Firebase-Auth}]
+
+  # Route /api/<provider>/<endpoint> through cPanel PHP proxy (strictly allowlisted)
+  RewriteCond %{REQUEST_URI} ^/api/(esimaccess|5sim|telnyx|paystack|smsactivate|herosms)/(.*)$ [NC]
+  RewriteRule ^api/(esimaccess|5sim|telnyx|paystack|smsactivate|herosms)/(.*)$ /api/proxy.php?provider=$1&path=$2 [QSA,L]
+
+  # Do not rewrite existing files, folders, or proxy.php
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # React Router SPA fallback to index.html
+  RewriteRule ^ /index.html [L]
+</IfModule>
+
+<FilesMatch "\.(json|env|log|bak|sql|zip|md|sh|lock)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<FilesMatch "^(catalog_keys\.php|package\.json|package-lock\.json|composer\.json|composer\.lock)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always unset X-Powered-By
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set X-XSS-Protection "1; mode=block"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Permitted-Cross-Domain-Policies "none"
+  Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=(self \"https://js.paystack.co\" \"https://checkout.paystack.com\")"
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' https://js.paystack.co https://apis.google.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.paystack.co https://*.google-analytics.com https://*.googletagmanager.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.paystack.co https://checkout.paystack.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com; frame-src 'self' https://js.paystack.co https://checkout.paystack.com https://simsdey.firebaseapp.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; upgrade-insecure-requests;"
+</IfModule>

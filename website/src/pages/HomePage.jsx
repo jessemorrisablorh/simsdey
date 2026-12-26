@@ -1,29 +1,36 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { 
-  Globe, 
-  Search, 
-  Zap, 
-  ShieldCheck, 
-  Smartphone, 
-  Gift, 
-  ArrowRight, 
-  CheckCircle2, 
-  Flame, 
-  TrendingUp, 
+import {
+  Globe,
+  Search,
+  Zap,
+  ShieldCheck,
+  Smartphone,
+  Gift,
+  ArrowRight,
+  CheckCircle2,
+  Flame,
+  TrendingUp,
   ChevronRight,
   Wifi,
   Sparkles
 } from 'lucide-react';
-import { POPULAR_COUNTRIES } from '../data/mockData';
+import { POPULAR_COUNTRIES } from '../data/catalogConstants';
 import { ALL_COUNTRIES, findMatchingCountry } from '../data/countries';
 import { useAuth } from '../context/AuthContext';
+import useIsMobileViewport from '../hooks/useIsMobileViewport';
+import MobileHomeScreen from '../components/mobile/MobileHomeScreen';
 
 export default function HomePage() {
+  const isMobile = useIsMobileViewport();
   const [searchQuery, setSearchQuery] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const navigate = useNavigate();
   const { formatPrice } = useAuth();
+
+  if (isMobile) {
+    return <MobileHomeScreen />;
+  }
 
   const handleSearch = (e) => {
     if (e) e.preventDefault();
@@ -49,23 +56,23 @@ export default function HomePage() {
   // Instant suggestions from ALL_COUNTRIES when typing
   const searchSuggestions = searchQuery.trim()
     ? ALL_COUNTRIES.filter((c) => {
-        const q = searchQuery.trim().toLowerCase();
-        return c.name.toLowerCase().includes(q) || c.code.toLowerCase() === q;
-      }).slice(0, 5)
+      const q = searchQuery.trim().toLowerCase();
+      return c.name.toLowerCase().includes(q) || c.code.toLowerCase() === q;
+    }).slice(0, 5)
     : [];
 
-  const filteredCountries = POPULAR_COUNTRIES.filter(c => 
-    c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+  const filteredCountries = POPULAR_COUNTRIES.filter(c =>
+    c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
     c.code.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
     <div className="min-h-screen">
-      
+
       {/* Hero Section */}
       <section className="relative overflow-hidden pt-16 pb-24 md:pt-24 md:pb-36 bg-[#090D16]">
         {/* Full Cover Background Image - User Uploaded Green Spiral Labyrinth */}
-        <div 
+        <div
           className="absolute inset-0 bg-cover bg-center md:bg-[center_45%] bg-no-repeat scale-100 transform pointer-events-none transition-all duration-700"
           style={{ backgroundImage: `url('/hero-bg.jpg')` }}
         />
@@ -78,7 +85,7 @@ export default function HomePage() {
         <div className="absolute top-1/3 left-1/4 w-[300px] h-[200px] bg-emerald-500/5 rounded-full blur-[100px] pointer-events-none -z-10" />
 
         <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          
+
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-brand-500/40 text-brand-400 text-xs font-bold mb-8 shadow-xl shadow-brand-500/10 glow-lime animate-pulse">
             <Sparkles className="w-3.5 h-3.5 text-brand-500" />
@@ -96,15 +103,19 @@ export default function HomePage() {
           </h1>
 
           <p className="mt-6 text-base sm:text-lg text-slate-200 max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] font-medium">
-            Install high-speed 5G/4G travel eSIM data in under 60 seconds. Rent private non-VoIP phone numbers & receive SMS verification OTPs worldwide.
+            Activate prepaid 5G/4G travel eSIM data with automated QR delivery. Rent private non-VoIP phone numbers &amp; receive SMS verification OTPs worldwide.
           </p>
 
           {/* Quick Search Bar */}
           <div className="relative mt-10 max-w-2xl mx-auto z-30">
-            <form onSubmit={handleSearch}>
+            <form onSubmit={handleSearch} role="search" aria-label="Search travel destinations">
               <div className="relative flex items-center p-2 rounded-2xl bg-black/60 backdrop-blur-xl border border-brand-500/50 shadow-2xl shadow-brand-500/15 focus-within:border-brand-500 transition-all">
-                <Search className="w-6 h-6 text-brand-500 ml-3 shrink-0" />
+                <Search className="w-6 h-6 text-brand-500 ml-3 shrink-0" aria-hidden="true" />
+                <label htmlFor="hero-country-search" className="sr-only">
+                  Search travel destination country
+                </label>
                 <input
+                  id="hero-country-search"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => {
@@ -113,7 +124,7 @@ export default function HomePage() {
                   }}
                   onFocus={() => setShowSuggestions(true)}
                   placeholder="Where are you traveling? (e.g. USA, UK, Ghana, Japan...)"
-                  className="w-full bg-transparent px-4 py-3 text-white placeholder:text-slate-400 focus:outline-none text-sm font-medium"
+                  className="w-full bg-transparent px-4 py-3 text-white placeholder:text-slate-300 focus:outline-none text-sm font-medium"
                 />
                 <button
                   type="submit"
@@ -128,9 +139,9 @@ export default function HomePage() {
             {/* Instant Floating Suggestions Dropdown */}
             {showSuggestions && searchSuggestions.length > 0 && (
               <>
-                <div 
-                  className="fixed inset-0 z-30" 
-                  onClick={() => setShowSuggestions(false)} 
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setShowSuggestions(false)}
                 />
                 <div className="absolute top-full left-0 right-0 mt-2 bg-obsidian-card/95 backdrop-blur-xl border border-obsidian-border rounded-2xl shadow-2xl overflow-hidden z-40 animate-fade-in p-1">
                   {searchSuggestions.map((country) => (
@@ -151,7 +162,7 @@ export default function HomePage() {
                           </span>
                         </div>
                       </div>
-                      <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-brand-400 transition-transform group-hover:translate-x-1" />
+                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-brand-400 transition-transform group-hover:translate-x-1" aria-hidden="true" />
                     </button>
                   ))}
                 </div>
@@ -166,12 +177,12 @@ export default function HomePage() {
               <div className="text-xs text-slate-300 font-medium">Countries Covered</div>
             </div>
             <div className="p-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 hover:border-brand-500/40 transition-all shadow-lg">
-              <div className="font-display font-extrabold text-2xl text-brand-400">&lt; 10s</div>
-              <div className="text-xs text-slate-300 font-medium">Instant LPA Delivery</div>
+              <div className="font-display font-extrabold text-2xl text-brand-400">Digital</div>
+              <div className="text-xs text-slate-300 font-medium">Automated QR Delivery</div>
             </div>
             <div className="p-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 hover:border-brand-500/40 transition-all shadow-lg">
-              <div className="font-display font-extrabold text-2xl text-white">100%</div>
-              <div className="text-xs text-slate-300 font-medium">Refund Guarantee</div>
+              <div className="font-display font-extrabold text-2xl text-white">Auto</div>
+              <div className="text-xs text-slate-300 font-medium">OTP Wallet Credit Refund</div>
             </div>
             <div className="p-4 rounded-2xl bg-black/55 backdrop-blur-md border border-white/10 hover:border-brand-500/40 transition-all shadow-lg">
               <div className="font-display font-extrabold text-2xl text-brand-400">0$</div>
@@ -185,7 +196,7 @@ export default function HomePage() {
       {/* Popular Travel Destinations */}
       <section className="py-16 bg-obsidian-surface/40 border-y border-obsidian-border">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
+
           <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-10">
             <div>
               <div className="flex items-center gap-2 text-brand-400 text-xs font-bold tracking-wider uppercase mb-1">
@@ -228,9 +239,9 @@ export default function HomePage() {
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-obsidian-border/60 flex items-center justify-between">
-                  <span className="text-xs text-slate-400">Plans from</span>
-                  <span className="font-display font-extrabold text-sm text-brand-400">
-                    {formatPrice(country.startingPrice)}
+                  <span className="text-xs text-slate-400">Live 5G/4G eSIMs</span>
+                  <span className="font-display font-extrabold text-xs text-brand-400 flex items-center gap-1">
+                    View Plans <ArrowRight className="w-3.5 h-3.5" />
                   </span>
                 </div>
               </Link>
@@ -243,7 +254,7 @@ export default function HomePage() {
       {/* Three Pillars: Global Travel eSIMs, Private Virtual Numbers, and Instant SMS OTP Verification */}
       <section className="py-20">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
+
           <div className="text-center max-w-3xl mx-auto mb-16">
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-brand-500/10 border border-brand-500/30 text-brand-400 text-xs font-bold mb-3 uppercase tracking-wider">
               Comprehensive Telecom Infrastructure
@@ -251,13 +262,13 @@ export default function HomePage() {
             <h2 className="font-display font-extrabold text-3xl sm:text-4xl text-white">
               Three Pillars of Modern Connectivity
             </h2>
-            <p className="text-slate-400 text-sm mt-3">
-              Whether you need high-speed travel roaming, dedicated long-term virtual mobile lines, or instant SMS OTP verifications, Simsdey delivers in seconds.
+            <p className="text-slate-300 text-sm mt-3">
+              Whether you need travel data roaming, dedicated virtual mobile lines, or single-use SMS OTP verifications, Simsdey automates delivery through live carrier APIs.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
-            
+
             {/* Pillar 1: Global Travel eSIMs */}
             <div className="p-7 sm:p-8 rounded-3xl bg-gradient-to-br from-obsidian-card via-obsidian-card to-obsidian-surface border border-obsidian-border relative overflow-hidden group hover:border-brand-500/40 transition-all flex flex-col justify-between">
               <div>
@@ -307,21 +318,21 @@ export default function HomePage() {
                   Private Virtual Numbers
                 </h3>
                 <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
-                  Rent private non-VoIP mobile numbers in the US, UK, and 15+ countries. Full two-way SMS messaging, phone privacy, and flexible monthly rental terms.
+                  Rent private non-VoIP mobile &amp; local numbers in the USA and Canada. Receive SMS verification &amp; texts with flexible daily, weekly, and monthly terms.
                 </p>
 
                 <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    Real carrier routing (AT&T, Verizon, EE)
+                    Real US &amp; Canada carrier numbers
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    Dedicated long-term monthly rental lines
+                    Flexible daily, weekly &amp; monthly rentals
                   </li>
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    Direct browser inbox for incoming SMS
+                    Two-way SMS &amp; Voice Calls in the Mobile App
                   </li>
                 </ul>
               </div>
@@ -351,16 +362,16 @@ export default function HomePage() {
 
                 <ul className="mt-6 space-y-2.5 text-xs text-slate-300">
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    100% Automatic wallet refund if no code arrives
+                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" aria-hidden="true" />
+                    Automatic wallet refund if no SMS arrives
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    500+ services across 100+ countries
+                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" aria-hidden="true" />
+                    Supported across popular global messaging &amp; web apps
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" />
-                    Clean non-VoIP carrier pool with &gt; 99% success
+                    <CheckCircle2 className="w-4 h-4 text-brand-500 shrink-0" aria-hidden="true" />
+                    Carrier-grade non-VoIP verification numbers
                   </li>
                 </ul>
               </div>
@@ -391,10 +402,10 @@ export default function HomePage() {
                 Viral Referral Engine
               </div>
               <h3 className="font-display font-extrabold text-3xl sm:text-4xl text-black leading-tight">
-                Give $3.00, Get $3.00 Free Credit.
+                Earn Instant Credit on Every Friend's 1st Order.
               </h3>
               <p className="text-black/80 font-medium text-sm sm:text-base mt-2 max-w-xl">
-                Share your personal code with travelers, nomads, or friends. When they complete their first order, you both pocket $3.00 instantly in your wallet!
+                Share your personal code with friends — they get $1.50 off $12+ eSIMs, and you earn an instant one-time reward ($0.10–$1.25) the moment they buy any OTP, number, or eSIM!
               </p>
             </div>
 

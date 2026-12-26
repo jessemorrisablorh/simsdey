@@ -207,10 +207,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     ),
                     const SizedBox(height: 18),
 
-                    // Referral Code (Optional - Get $3 Bonus)
+                    // Referral Code (Optional - Get $1.50 Bonus)
                     CustomTextField(
                       controller: _referralController,
-                      label: 'Referral Code (Optional - Get \$3 Bonus)',
+                      label: 'Referral Code (Optional - Get \$1.50 Bonus)',
                       hint: 'e.g. SIMS9821',
                       prefixIcon: Icons.card_giftcard_outlined,
                       textCapitalization: TextCapitalization.characters,

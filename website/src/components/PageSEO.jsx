@@ -3,32 +3,48 @@ import { useLocation } from 'react-router-dom';
 
 const ROUTE_SEO_MAP = {
   '/': {
-    title: 'Simsdey | Next-Gen Travel eSIMs, Virtual Numbers & Instant SMS OTP',
-    description: 'Instant high-speed travel eSIM data in 190+ countries, dedicated private virtual phone numbers, and disposable SMS OTP verification codes with 100% money-back guarantee.',
+    title: 'Simsdey | Travel eSIMs, Virtual Numbers & SMS OTP Verification',
+    description: 'Prepaid travel eSIM data in 190+ countries, private virtual phone numbers, and SMS OTP verification codes with automatic wallet credit if no SMS arrives.',
   },
   '/esim': {
-    title: 'Travel eSIMs in 190+ Countries | Instant 4G/5G Cellular Data - Simsdey',
-    description: 'Browse affordable prepaid travel eSIM profiles for Europe, Asia, Americas, and Africa. Instant LPA QR code delivery in 10 seconds without roaming charges.',
+    title: 'Travel eSIMs in 190+ Countries | 4G/5G Cellular Data - Simsdey',
+    description: 'Browse affordable prepaid travel eSIM profiles for Europe, Asia, Americas, and Africa with automated LPA QR code delivery after payment confirmation.',
   },
   '/verify': {
     title: 'Quick SMS OTP Verification Online | Temporary Numbers - Simsdey',
     description: 'Disposable virtual numbers for WhatsApp, Telegram, OpenAI, Google, Apple ID, and 100+ services. Auto-refunds if code does not arrive within 15 minutes.',
   },
   '/numbers': {
-    title: 'Private Virtual Phone Numbers | Dedicated Global Calling & 2-Way SMS - Simsdey',
-    description: 'Rent dedicated monthly virtual phone numbers in USA, UK, Canada, and Europe. Make WebRTC VoIP calls and send 2-way SMS with the Simsdey Mobile App.',
+    title: 'Private Virtual Phone Numbers | US & Canada SMS Lines - Simsdey',
+    description: 'Rent dedicated virtual phone numbers in USA and Canada for SMS messaging and privacy on Simsdey.',
   },
   '/compatibility': {
     title: 'eSIM Device Compatibility Checker | iPhone, Samsung, Pixel - Simsdey',
     description: 'Check if your smartphone supports eSIM technology. Verify Apple iPhone, Samsung Galaxy, Google Pixel, Xiaomi, and OnePlus models instantly.',
   },
   '/referrals': {
-    title: 'Give $3, Get $3 Referral Program | Invite Friends - Simsdey',
-    description: 'Share your exclusive Simsdey referral link with friends. They receive a $3 welcome bonus credit, and you earn $3 reward on their first telecom purchase.',
+    title: 'Refer & Earn Instant Credit | Invite Friends - Simsdey',
+    description: 'Share your Simsdey referral link with friends. Earn an instant one-time reward on their very first OTP, number, or eSIM order, plus give them $1.50 off $12+ eSIMs.',
   },
   '/wallet': {
     title: 'Wallet & Cashout Settlement | Instant Top-Ups - Simsdey',
     description: 'Manage your Simsdey telecom wallet balance, make instant deposits via Card and Mobile Money, and withdraw earnings securely to Bank Account or MoMo.',
+  },
+  '/privacy': {
+    title: 'Privacy Policy | Data Protection & Minimization - Simsdey',
+    description: 'How Simsdey collects, minimizes, and protects customer data under Ghana Data Protection Act 843, GDPR, and international privacy standards.',
+  },
+  '/terms': {
+    title: 'Terms & Conditions | Service Rules & Acceptable Use - Simsdey',
+    description: 'Terms governing use of Simsdey travel eSIMs, virtual phone numbers, SMS OTP verifications, and wallet balances.',
+  },
+  '/cookies': {
+    title: 'Cookie & Browser Storage Policy | Simsdey',
+    description: 'Details on essential authentication and payment storage used by Simsdey, plus controls to manage optional preference storage.',
+  },
+  '/refund-policy': {
+    title: 'Refund & Cancellation Policy | Simsdey',
+    description: 'Eligibility terms for automatic wallet credits on undelivered OTPs, eSIM provisioning issues, and virtual phone number rentals.',
   },
 };
 

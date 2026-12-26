@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,6 +8,12 @@ import '../../../core/constants/telecom_constants.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/services/app_providers.dart';
+import '../../../core/services/telecom_service.dart';
+import '../../auth/providers/auth_provider.dart';
+import '../../calls/providers/call_provider.dart';
+import '../../numbers/providers/numbers_provider.dart';
+import '../../numbers/widgets/talk_text_pack_sheet.dart';
+import '../../wallet/providers/wallet_provider.dart';
 import '../models/message_model.dart';
 import '../providers/sms_provider.dart';
 
@@ -31,9 +38,27 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _textController = TextEditingController();
   final _scrollController = ScrollController();
+  Timer? _syncTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(firestoreServiceProvider).markConversationRead(widget.conversationId);
+        unawaited(ref.read(smsControllerProvider.notifier).syncInboundSms());
+      }
+    });
+    _syncTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (mounted) {
+        unawaited(ref.read(smsControllerProvider.notifier).syncInboundSms());
+      }
+    });
+  }
 
   @override
   void dispose() {
+    _syncTimer?.cancel();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -43,13 +68,52 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = _textController.text.trim();
     if (text.isEmpty) return;
 
+    final activeSmsNumbers =
+        ref.watch(userNumbersStreamProvider).value?.where((n) => n.isActive && n.supportsSms).toList() ?? [];
+    final effectiveFromNumber = widget.fromNumber.trim().isNotEmpty
+        ? widget.fromNumber.trim()
+        : (activeSmsNumbers.isNotEmpty ? activeSmsNumbers.first.phoneNumber : '');
+    if (effectiveFromNumber.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text('No active virtual number selected for this conversation.'),
+        ),
+      );
+      return;
+    }
+
     _textController.clear();
-    await ref.read(smsControllerProvider.notifier).sendSms(
+    final sent = await ref.read(smsControllerProvider.notifier).sendSms(
           conversationId: widget.conversationId,
-          fromNumber: widget.fromNumber,
+          fromNumber: effectiveFromNumber,
           toNumber: widget.contactNumber,
           text: text,
         );
+
+    if (!sent && mounted) {
+      _textController.text = text;
+      final err = ref.read(smsControllerProvider).error?.toString().replaceAll('Exception: ', '') ??
+          'Unable to send SMS right now.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.error,
+          content: Text(err),
+          action: (err.toLowerCase().contains('no sms credits') ||
+                  err.toLowerCase().contains('talk & text'))
+              ? SnackBarAction(
+                  label: 'BOOST',
+                  textColor: Colors.white,
+                  onPressed: () => TalkTextPackSheet.show(
+                    context,
+                    fromNumber: effectiveFromNumber,
+                  ),
+                )
+              : null,
+        ),
+      );
+      return;
+    }
 
     // Scroll to bottom after message sent
     if (_scrollController.hasClients) {
@@ -63,10 +127,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final firestore = ref.watch(firestoreServiceProvider);
-    // Listen to real-time conversation stream to trigger rebuild on new inbound messages
-    ref.watch(conversationsStreamProvider);
-    final messages = firestore.getMessagesForConversation(widget.conversationId);
+    final messages =
+        ref.watch(conversationMessagesProvider(widget.conversationId)).value ??
+            ref.watch(firestoreServiceProvider).getMessagesForConversation(widget.conversationId);
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -100,11 +163,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Call Contact',
-            icon: const Icon(Icons.phone_outlined, color: AppColors.primary),
+            tooltip: 'Call $displayName',
+            icon: const Icon(Icons.call_rounded, color: AppColors.primary),
             onPressed: () {
               context.push(
-                '/dialpad?toNumber=${Uri.encodeComponent(widget.contactNumber)}&fromNumber=${Uri.encodeComponent(widget.fromNumber)}&name=${Uri.encodeComponent(displayName)}',
+                '/dialpad?toNumber=${Uri.encodeComponent(widget.contactNumber)}&fromNumber=${Uri.encodeComponent(widget.fromNumber)}&name=${Uri.encodeComponent(widget.contactName)}',
               );
             },
           ),
@@ -113,28 +176,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Cost Notice Banner
-            FadeInDown(
-              duration: const Duration(milliseconds: 300),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                color: AppColors.primary.withAlpha(20),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.lock_outline, size: 12, color: AppColors.primaryDark),
-                    SizedBox(width: 6),
-                    Flexible(
-                      child: Text(
-                        'Standard SMS rate: \$0.02 / message. Real-time telecom delivery.',
-                        style: TextStyle(fontSize: 11, color: AppColors.primaryDark, fontWeight: FontWeight.w600),
-                        textAlign: TextAlign.center,
-                        overflow: TextOverflow.ellipsis,
+            // Cost & SMS Credits Notice Banner
+            Builder(
+              builder: (context) {
+                ref.watch(walletStreamProvider);
+                ref.watch(currentUserProvider);
+                final cap = ref
+                    .read(activeCallProvider.notifier)
+                    .computeTalkCapacity(fromNumber: widget.fromNumber);
+                final smsQuote = OutboundDestinationPricing.quote(widget.contactNumber);
+                final bannerText = !smsQuote.allowed
+                    ? 'Restricted destination • Outbound SMS disabled'
+                    : (smsQuote.supportsCredits
+                        ? 'SMS Credits: ${cap.totalSmsCount} (${smsQuote.label}) • \$0.02/SMS PAYG • Tap to Boost'
+                        : 'Intl SMS (${smsQuote.label}): \$${smsQuote.smsRateUsd.toStringAsFixed(2)}/SMS Wallet PAYG • Tap to Boost');
+                return FadeInDown(
+                  duration: const Duration(milliseconds: 300),
+                  child: InkWell(
+                    onTap: () => TalkTextPackSheet.show(
+                      context,
+                      fromNumber: widget.fromNumber,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                      color: AppColors.primary.withAlpha(20),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.bolt_rounded, size: 14, color: AppColors.primaryDark),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              bannerText,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: AppColors.primaryDark,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
 
             // Message Stream List

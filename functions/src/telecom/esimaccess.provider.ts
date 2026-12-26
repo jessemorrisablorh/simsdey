@@ -65,8 +65,11 @@ export class EsimAccessProvider implements ITelecomProvider {
             const orderNo = result.obj.orderNo || `ord_esa_${Date.now()}`;
             const esim = result.obj.esimList?.[0] || result.obj;
 
-            const iccid = esim.iccid || this.generateFallbackIccid();
-            const activationCode = esim.ac || esim.qrCodeUrl || `LPA:1$smdp.plus$ESA-${Date.now().toString().slice(-6)}`;
+            const activationCode = esim.ac || esim.qrCodeUrl || '';
+            const iccid = esim.iccid || '';
+            if (!activationCode) {
+              throw new Error(`eSIM Access order ${orderNo} did not include an activation code.`);
+            }
             const smdpAddress = esim.smdpAddress || this.extractSmdpFromLpa(activationCode) || 'smdp.plus';
 
             const expires = new Date();
@@ -81,70 +84,40 @@ export class EsimAccessProvider implements ITelecomProvider {
               provider: this.providerId,
               expiresAt: expires.toISOString(),
             };
-          } else {
-            console.warn(`[eSIM Access] Response error: ${JSON.stringify(result)}. Falling back to standard eSIM Access LPA.`);
           }
+          throw new Error(result?.errorMsg || result?.message || 'eSIM Access provisioning failed.');
         } else {
           const errText = await response.text();
-          console.warn(`[eSIM Access] HTTP ${response.status}: ${errText}. Falling back to standard eSIM Access LPA.`);
+          throw new Error(`eSIM Access HTTP ${response.status}: ${errText}`);
         }
       } catch (err) {
         console.error('[eSIM Access] Exception contacting eSIM Access API:', err);
+        throw err instanceof Error ? err : new Error('eSIM Access API request failed.');
       }
     }
 
-    // Default realistic eSIM Access SM-DP+ LPA format
-    const rand = Math.floor(100000 + Math.random() * 900000);
-    const iccid = this.generateFallbackIccid();
-    const smdpAddress = 'smdp.plus';
-    const matchingId = `ESA-${countryCode.toUpperCase()}-${rand}`;
-    const activationCode = `LPA:1$${smdpAddress}$${matchingId}`;
-
-    const expires = new Date();
-    expires.setDate(expires.getDate() + days);
-
-    return {
-      orderId: `ord_esa_${rand}`,
-      iccid,
-      smdpAddress,
-      activationCode,
-      qrCodeData: activationCode,
-      provider: this.providerId,
-      expiresAt: expires.toISOString(),
-    };
+    throw new Error('eSIM Access live credentials are not configured.');
   }
 
   /**
    * Check real-time bundle consumption & validity on eSIM Access
    */
   async getESIMStatus(iccid: string): Promise<any> {
-    if (this.accessCode) {
-      try {
-        const response = await fetch(`${this.baseUrl}/open/esim/query`, {
-          method: 'POST',
-          headers: {
-            'RT-AccessCode': this.accessCode,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ iccid }),
-        });
-
-        if (response.ok) {
-          const res = await response.json();
-          return res;
-        }
-      } catch (err) {
-        console.error('[eSIM Access] Failed to fetch bundle status for ICCID:', iccid, err);
-      }
+    if (!this.accessCode) {
+      throw new Error('eSIM Access live credentials are not configured.');
     }
-
-    return {
-      iccid,
-      status: 'ACTIVE',
-      bundleState: 'consumed_partial',
-      provider: this.providerId,
-      smdpAddress: 'smdp.plus',
-    };
+    const response = await fetch(`${this.baseUrl}/open/esim/query`, {
+      method: 'POST',
+      headers: {
+        'RT-AccessCode': this.accessCode,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ iccid }),
+    });
+    if (!response.ok) {
+      throw new Error(`eSIM Access status check failed (HTTP ${response.status}).`);
+    }
+    return await response.json();
   }
 
   /**
@@ -192,11 +165,6 @@ export class EsimAccessProvider implements ITelecomProvider {
   private extractSmdpFromLpa(lpa: string): string {
     const parts = lpa.split('$');
     return parts.length >= 2 ? parts[1] : 'smdp.plus';
-  }
-
-  private generateFallbackIccid(): string {
-    const randDigits = Math.floor(1000000000 + Math.random() * 9000000000);
-    return `890141032${randDigits}`;
   }
 
   // Virtual numbers and SMS are routed via Telnyx

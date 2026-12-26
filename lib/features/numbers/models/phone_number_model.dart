@@ -1,4 +1,15 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/telecom_constants.dart';
+
+DateTime _parseNumberDateTime(dynamic value, {DateTime? fallback}) {
+  if (value is Timestamp) return value.toDate();
+  if (value is DateTime) return value;
+  if (value != null) {
+    final parsed = DateTime.tryParse(value.toString());
+    if (parsed != null) return parsed;
+  }
+  return fallback ?? DateTime.now();
+}
 
 class AvailablePhoneNumber {
   final String id;
@@ -76,6 +87,47 @@ class AvailablePhoneNumber {
   }
 }
 
+class TalkTextPack {
+  final String id;
+  final String name;
+  final String subtitle;
+  final double priceUsd;
+  final int voiceMinutes;
+  final int smsCount;
+  final bool isRecommended;
+
+  const TalkTextPack({
+    required this.id,
+    required this.name,
+    required this.subtitle,
+    required this.priceUsd,
+    required this.voiceMinutes,
+    required this.smsCount,
+    this.isRecommended = false,
+  });
+
+  static const starterBoost = TalkTextPack(
+    id: 'pack_starter_boost',
+    name: 'Starter Talk & Text Boost',
+    subtitle: 'Save 19% vs PAYG • Great for US/CA/UK calls & texts',
+    priceUsd: 1.99,
+    voiceMinutes: 35,
+    smsCount: 35,
+  );
+
+  static const powerPack = TalkTextPack(
+    id: 'pack_power_boost',
+    name: 'Power Talk & Text Pack',
+    subtitle: 'Save 17% • Best value for frequent US/CA/UK calls & SMS',
+    priceUsd: 4.99,
+    voiceMinutes: 80,
+    smsCount: 100,
+    isRecommended: true,
+  );
+
+  static const List<TalkTextPack> catalog = [starterBoost, powerPack];
+}
+
 class RentedNumber {
   final String id;
   final String userId;
@@ -85,6 +137,11 @@ class RentedNumber {
   final NumberType numberType;
   final NumberCapability capability;
   final String provider;
+  final String? telnyxNumberId;
+  final String? telnyxOrderId;
+  final String? externalRef;
+  final String? sipUsername;
+  final String? forwardingNumber;
   final double purchasePrice;
   final double renewalPrice;
   final RentalBillingPeriod billingPeriod;
@@ -93,6 +150,10 @@ class RentedNumber {
   final DateTime purchasedAt;
   final DateTime expiresAt;
   final bool callerIdVerified;
+  final int includedVoiceMinutes;
+  final int voiceMinutesUsed;
+  final int includedSmsCount;
+  final int smsUsedCount;
 
   const RentedNumber({
     required this.id,
@@ -103,6 +164,11 @@ class RentedNumber {
     required this.numberType,
     required this.capability,
     required this.provider,
+    this.telnyxNumberId,
+    this.telnyxOrderId,
+    this.externalRef,
+    this.sipUsername,
+    this.forwardingNumber,
     required this.purchasePrice,
     required this.renewalPrice,
     required this.billingPeriod,
@@ -111,14 +177,56 @@ class RentedNumber {
     required this.purchasedAt,
     required this.expiresAt,
     this.callerIdVerified = true,
+    this.includedVoiceMinutes = 0,
+    this.voiceMinutesUsed = 0,
+    this.includedSmsCount = 0,
+    this.smsUsedCount = 0,
   });
+
+  static ({int voiceMinutes, int smsCount}) starterQuotaForPeriod(RentalBillingPeriod period) {
+    switch (period) {
+      case RentalBillingPeriod.daily:
+        return (voiceMinutes: 5, smsCount: 5);
+      case RentalBillingPeriod.weekly:
+        return (voiceMinutes: 10, smsCount: 10);
+      case RentalBillingPeriod.monthly:
+      case RentalBillingPeriod.quarterly:
+      case RentalBillingPeriod.annual:
+        return (voiceMinutes: 20, smsCount: 25);
+    }
+  }
 
   bool get supportsSms => capability.supportsSms;
   bool get supportsVoice => capability.supportsVoice;
   bool get isExpired => DateTime.now().isAfter(expiresAt) || status == NumberStatus.expired;
   bool get isActive => status == NumberStatus.active && !isExpired;
+  bool get usesCallForwarding => (forwardingNumber ?? '').trim().isNotEmpty && (sipUsername ?? '').trim().isEmpty;
+  int get remainingVoiceMinutes {
+    final rem = includedVoiceMinutes - voiceMinutesUsed;
+    return rem > 0 ? rem : 0;
+  }
+  int get remainingSmsCount {
+    final rem = includedSmsCount - smsUsedCount;
+    return rem > 0 ? rem : 0;
+  }
 
   factory RentedNumber.fromMap(Map<String, dynamic> map, String docId) {
+    final capRaw = map['capability'];
+    final supportsSmsFlag = map['supportsSms'] as bool?;
+    final supportsVoiceFlag = map['supportsVoice'] as bool?;
+    final resolvedCap = NumberCapability.values.firstWhere(
+      (e) => e.name == capRaw,
+      orElse: () {
+        if (supportsSmsFlag == true && supportsVoiceFlag == false) {
+          return NumberCapability.smsOnly;
+        }
+        if (supportsSmsFlag == false && supportsVoiceFlag == true) {
+          return NumberCapability.voiceOnly;
+        }
+        return NumberCapability.smsAndVoice;
+      },
+    );
+
     return RentedNumber(
       id: docId,
       userId: map['userId'] as String? ?? '',
@@ -129,11 +237,13 @@ class RentedNumber {
         (e) => e.name == map['numberType'],
         orElse: () => NumberType.mobile,
       ),
-      capability: NumberCapability.values.firstWhere(
-        (e) => e.name == map['capability'],
-        orElse: () => NumberCapability.smsAndVoice,
-      ),
+      capability: resolvedCap,
       provider: map['provider'] as String? ?? 'telnyx',
+      telnyxNumberId: map['telnyxNumberId'] as String?,
+      telnyxOrderId: map['telnyxOrderId'] as String?,
+      externalRef: map['externalRef'] as String?,
+      sipUsername: map['sipUsername'] as String?,
+      forwardingNumber: map['forwardingNumber'] as String?,
       purchasePrice: (map['purchasePrice'] as num?)?.toDouble() ?? 5.0,
       renewalPrice: (map['renewalPrice'] as num?)?.toDouble() ?? 5.0,
       billingPeriod: RentalBillingPeriod.values.firstWhere(
@@ -145,14 +255,16 @@ class RentedNumber {
         orElse: () => NumberStatus.active,
       ),
       autoRenew: map['autoRenew'] as bool? ?? true,
-      purchasedAt: map['purchasedAt'] != null
-          ? DateTime.tryParse(map['purchasedAt'].toString()) ?? DateTime.now()
-          : DateTime.now(),
-      expiresAt: map['expiresAt'] != null
-          ? DateTime.tryParse(map['expiresAt'].toString()) ??
-              DateTime.now().add(const Duration(days: 30))
-          : DateTime.now().add(const Duration(days: 30)),
+      purchasedAt: _parseNumberDateTime(map['purchasedAt'] ?? map['rentedAt']),
+      expiresAt: _parseNumberDateTime(
+        map['expiresAt'],
+        fallback: DateTime.now().add(const Duration(days: 30)),
+      ),
       callerIdVerified: map['callerIdVerified'] as bool? ?? true,
+      includedVoiceMinutes: (map['includedVoiceMinutes'] as num?)?.toInt() ?? 0,
+      voiceMinutesUsed: (map['voiceMinutesUsed'] as num?)?.toInt() ?? 0,
+      includedSmsCount: (map['includedSmsCount'] as num?)?.toInt() ?? 0,
+      smsUsedCount: (map['smsUsedCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -164,7 +276,14 @@ class RentedNumber {
       'countryName': countryName,
       'numberType': numberType.name,
       'capability': capability.name,
+      'supportsSms': supportsSms,
+      'supportsVoice': supportsVoice,
       'provider': provider,
+      if (telnyxNumberId != null && telnyxNumberId!.isNotEmpty) 'telnyxNumberId': telnyxNumberId,
+      if (telnyxOrderId != null && telnyxOrderId!.isNotEmpty) 'telnyxOrderId': telnyxOrderId,
+      if (externalRef != null && externalRef!.isNotEmpty) 'externalRef': externalRef,
+      if (sipUsername != null && sipUsername!.isNotEmpty) 'sipUsername': sipUsername,
+      if (forwardingNumber != null && forwardingNumber!.isNotEmpty) 'forwardingNumber': forwardingNumber,
       'purchasePrice': purchasePrice,
       'renewalPrice': renewalPrice,
       'billingPeriod': billingPeriod.name,
@@ -173,6 +292,10 @@ class RentedNumber {
       'purchasedAt': purchasedAt.toIso8601String(),
       'expiresAt': expiresAt.toIso8601String(),
       'callerIdVerified': callerIdVerified,
+      'includedVoiceMinutes': includedVoiceMinutes,
+      'voiceMinutesUsed': voiceMinutesUsed,
+      'includedSmsCount': includedSmsCount,
+      'smsUsedCount': smsUsedCount,
     };
   }
 
@@ -180,6 +303,13 @@ class RentedNumber {
     NumberStatus? status,
     bool? autoRenew,
     DateTime? expiresAt,
+    String? sipUsername,
+    String? forwardingNumber,
+    String? telnyxNumberId,
+    int? includedVoiceMinutes,
+    int? voiceMinutesUsed,
+    int? includedSmsCount,
+    int? smsUsedCount,
   }) {
     return RentedNumber(
       id: id,
@@ -190,6 +320,11 @@ class RentedNumber {
       numberType: numberType,
       capability: capability,
       provider: provider,
+      telnyxNumberId: telnyxNumberId ?? this.telnyxNumberId,
+      telnyxOrderId: telnyxOrderId,
+      externalRef: externalRef,
+      sipUsername: sipUsername ?? this.sipUsername,
+      forwardingNumber: forwardingNumber ?? this.forwardingNumber,
       purchasePrice: purchasePrice,
       renewalPrice: renewalPrice,
       billingPeriod: billingPeriod,
@@ -198,6 +333,10 @@ class RentedNumber {
       purchasedAt: purchasedAt,
       expiresAt: expiresAt ?? this.expiresAt,
       callerIdVerified: callerIdVerified,
+      includedVoiceMinutes: includedVoiceMinutes ?? this.includedVoiceMinutes,
+      voiceMinutesUsed: voiceMinutesUsed ?? this.voiceMinutesUsed,
+      includedSmsCount: includedSmsCount ?? this.includedSmsCount,
+      smsUsedCount: smsUsedCount ?? this.smsUsedCount,
     );
   }
 }

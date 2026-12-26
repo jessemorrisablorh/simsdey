@@ -7,7 +7,9 @@ import 'package:animate_do/animate_do.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/countries.dart';
 import '../../../core/providers/currency_provider.dart';
+import '../../../core/services/app_providers.dart';
 import '../../../core/services/paystack_service.dart';
+import '../../../core/services/sms_activation_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/country_flag_avatar.dart';
@@ -15,6 +17,7 @@ import '../../../shared/widgets/email_verification_dialog.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/service_app_icon.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../referral/services/referral_service.dart';
 import '../../wallet/providers/wallet_provider.dart';
 import '../models/sms_activation_model.dart';
 import '../providers/sms_activation_provider.dart';
@@ -43,12 +46,19 @@ class _SmsVerificationMarketplaceScreenState
     'Tech & Services',
     'Finance',
     'Entertainment',
+    'Social & Gaming',
+    'Others',
   ];
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        ref.read(smsActivationControllerProvider.notifier).ensurePolling();
+      }
+    });
     // Periodically tick every second to update remaining countdowns
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       final active = ref.read(activeSmsActivationsProvider);
@@ -99,7 +109,10 @@ class _SmsVerificationMarketplaceScreenState
     );
   }
 
-  void _showCheckoutSheet(SmsServiceOption service) async {
+  void _showCheckoutSheet(
+    SmsServiceOption service, {
+    SmsActivationPrice? livePrice,
+  }) async {
     final user = ref.read(currentUserProvider);
     if (user != null && !user.isEmailVerified) {
       EmailVerificationRequiredDialog.show(context, user.email);
@@ -120,8 +133,8 @@ class _SmsVerificationMarketplaceScreenState
       builder: (ctx) => _ActivationCheckoutSheet(
         service: service,
         country: country,
+        initialLivePrice: livePrice,
         onOrderComplete: (order) {
-          Navigator.pop(ctx);
           // Switch tab to Live Activations view
           _tabController.animateTo(1);
         },
@@ -129,7 +142,11 @@ class _SmsVerificationMarketplaceScreenState
     );
     if (!mounted || result == null) return;
     if (result is Map<String, dynamic>) {
-      context.push('/wallet/paystack-checkout', extra: result);
+      await context.push('/wallet/paystack-checkout', extra: result);
+      if (mounted && ref.read(activeSmsActivationsProvider).isNotEmpty) {
+        ref.read(smsActivationControllerProvider.notifier).ensurePolling();
+        _tabController.animateTo(1);
+      }
     }
   }
 
@@ -144,9 +161,21 @@ class _SmsVerificationMarketplaceScreenState
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final allUserOrders = ref.watch(userSmsActivationsProvider).value ?? [];
     final activeOrders = ref.watch(activeSmsActivationsProvider);
+    final radarOrders = allUserOrders
+        .where((a) => a.isWaiting || a.hasCode)
+        .toList();
+    if (activeOrders.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(smsActivationControllerProvider.notifier).ensurePolling();
+        }
+      });
+    }
     final selectedCountryCode = ref.watch(selectedActivationCountryProvider);
     final searchQuery = ref.watch(serviceSearchQueryProvider);
+    final catalogAsync = ref.watch(smsCountryCatalogProvider);
 
     final selectedCountry = CountryData.allCountries.firstWhere(
       (c) => c.code.toUpperCase() == selectedCountryCode.toUpperCase(),
@@ -154,9 +183,56 @@ class _SmsVerificationMarketplaceScreenState
           const CountryData(code: 'US', name: 'United States', flag: '🇺🇸'),
     );
 
-    // Filter services
-    final filteredServices = SmsServiceOption.defaultServices.where((s) {
-      if (_selectedCategory != 'All' && s.category != _selectedCategory) {
+    // Build live carrier catalog matching Website VerifyPage (zero static price fallbacks)
+    final metaById = <String, SmsServiceOption>{
+      for (final m in SmsServiceOption.defaultServices)
+        (m.id == 'any_other' ? 'other' : m.id.toLowerCase()): m,
+    };
+    final liveMap = catalogAsync.value ?? const <String, SmsActivationPrice>{};
+    final liveEntries = <({SmsServiceOption option, SmsActivationPrice price})>[];
+    for (final entry in liveMap.entries) {
+      final info = entry.value;
+      if (info.stockCount <= 0 || info.retailPriceUsd <= 0) continue;
+      final keyLower = entry.key.toLowerCase();
+      final meta = metaById[keyLower] ??
+          (keyLower == 'x' ? metaById['twitter'] : null) ??
+          (keyLower == 'any_other' ? metaById['other'] : null);
+      final prettyName = meta?.name ??
+          keyLower
+              .replaceAll(RegExp(r'[_-]+'), ' ')
+              .split(' ')
+              .where((w) => w.isNotEmpty)
+              .map((w) => w[0].toUpperCase() + w.substring(1))
+              .join(' ');
+      final option = SmsServiceOption(
+        id: meta?.id ?? keyLower,
+        name: prettyName,
+        category: meta?.category ?? 'Others',
+        icon: meta?.icon ?? Icons.sms_outlined,
+        successRate: info.successRate,
+        basePriceUsd: info.supplierCost,
+        popularityRank: meta?.popularityRank ?? 999,
+        iconAsset: meta?.iconAsset,
+      );
+      liveEntries.add((option: option, price: info));
+    }
+    liveEntries.sort((a, b) {
+      final rankCmp = a.option.popularityRank.compareTo(b.option.popularityRank);
+      if (rankCmp != 0) return rankCmp;
+      return b.price.stockCount.compareTo(a.price.stockCount);
+    });
+
+    // Filter live services by category & search
+    final filteredServices = liveEntries.where((item) {
+      final s = item.option;
+      if (_selectedCategory == 'Others') {
+        if (s.category != 'Others' &&
+            s.category != 'General' &&
+            s.id != 'any_other' &&
+            s.id != 'other') {
+          return false;
+        }
+      } else if (_selectedCategory != 'All' && s.category != _selectedCategory) {
         return false;
       }
       if (searchQuery.isNotEmpty) {
@@ -164,7 +240,7 @@ class _SmsVerificationMarketplaceScreenState
             s.id.toLowerCase().contains(searchQuery);
       }
       return true;
-    }).toList();
+    }).take(searchQuery.isNotEmpty ? 60 : 40).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -356,13 +432,14 @@ class _SmsVerificationMarketplaceScreenState
                   _buildCatalogTab(
                     context,
                     ref,
+                    catalogAsync,
                     filteredServices,
                     selectedCountry,
                     isDark,
                   ),
 
-                  // Tab 2: Live Radar & Waiting Orders
-                  _buildLiveRadarTab(context, activeOrders, isDark),
+                  // Tab 2: Live Radar, Waiting Orders & Received Codes
+                  _buildLiveRadarTab(context, radarOrders, isDark),
                 ],
               ),
             ),
@@ -375,7 +452,8 @@ class _SmsVerificationMarketplaceScreenState
   Widget _buildCatalogTab(
     BuildContext context,
     WidgetRef ref,
-    List<SmsServiceOption> services,
+    AsyncValue<Map<String, SmsActivationPrice>> catalogAsync,
+    List<({SmsServiceOption option, SmsActivationPrice price})> services,
     CountryData country,
     bool isDark,
   ) {
@@ -523,19 +601,39 @@ class _SmsVerificationMarketplaceScreenState
         const SizedBox(height: 14),
 
         // Services Grid
-        if (services.isEmpty)
+        if (catalogAsync.isLoading && !catalogAsync.hasValue)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 48),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(strokeWidth: 2.5),
+                  SizedBox(height: 14),
+                  Text(
+                    'Loading live OTP prices & carrier stock...',
+                    style: TextStyle(fontSize: 13, color: AppColors.lightTextSecondary),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else if (services.isEmpty)
           EmptyStateView(
             icon: Icons.search_off_rounded,
-            title: 'No services found',
+            title: catalogAsync.hasError
+                ? 'Unable to load live OTP catalog'
+                : 'No live stock available right now',
             message:
-                'Try searching for another service like WhatsApp, Telegram, or Google.',
+                'No live OTP stock found for ${country.name} matching your filter. Try refreshing or switching country.',
+            actionLabel: 'Refresh Live Stock',
+            onAction: () => ref.invalidate(smsCountryCatalogProvider),
           )
         else
-          ...services.map((s) {
-            final wholesale = s.basePriceUsd;
-            final retailUsd = double.parse(
-              (wholesale * 1.45 + 0.15).toStringAsFixed(2),
-            );
+          ...services.map((entry) {
+            final s = entry.option;
+            final livePrice = entry.price;
+            final retailUsd = livePrice.retailPriceUsd;
             final currency = ref.watch(activeCurrencyProvider);
             final retailPriceLocal = currency.fromUsd(retailUsd);
 
@@ -552,7 +650,7 @@ class _SmsVerificationMarketplaceScreenState
                   ),
                 ),
                 child: InkWell(
-                  onTap: () => _showCheckoutSheet(s),
+                  onTap: () => _showCheckoutSheet(s, livePrice: livePrice),
                   borderRadius: BorderRadius.circular(16),
                   child: Padding(
                     padding: const EdgeInsets.all(14.0),
@@ -605,7 +703,7 @@ class _SmsVerificationMarketplaceScreenState
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                '${country.flag} ${country.name} • ${s.category}',
+                                '${country.flag} ${country.name} • ${livePrice.stockCount} live stock',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -1090,7 +1188,9 @@ class _CountrySelectionSheetState extends State<_CountrySelectionSheet> {
 
   @override
   Widget build(BuildContext context) {
+    const allowedOtpIso = {'US', 'GB', 'CA', 'DE'};
     final filtered = CountryData.allCountries.where((c) {
+      if (!allowedOtpIso.contains(c.code.toUpperCase())) return false;
       if (_query.isEmpty) return true;
       final q = _query.toLowerCase();
       return c.name.toLowerCase().contains(q) ||
@@ -1139,7 +1239,7 @@ class _CountrySelectionSheetState extends State<_CountrySelectionSheet> {
                 controller: _searchController,
                 onChanged: (val) => setState(() => _query = val.trim()),
                 decoration: InputDecoration(
-                  hintText: 'Search country (e.g. USA, UK, Netherlands)...',
+                  hintText: 'Search country (USA, UK, Canada, Germany)...',
                   prefixIcon: const Icon(Icons.search, size: 20),
                   contentPadding: const EdgeInsets.symmetric(
                     horizontal: 14,
@@ -1196,11 +1296,13 @@ class _CountrySelectionSheetState extends State<_CountrySelectionSheet> {
 class _ActivationCheckoutSheet extends ConsumerStatefulWidget {
   final SmsServiceOption service;
   final CountryData country;
+  final SmsActivationPrice? initialLivePrice;
   final ValueChanged<SmsActivationOrder> onOrderComplete;
 
   const _ActivationCheckoutSheet({
     required this.service,
     required this.country,
+    this.initialLivePrice,
     required this.onOrderComplete,
   });
 
@@ -1212,19 +1314,134 @@ class _ActivationCheckoutSheet extends ConsumerStatefulWidget {
 class _ActivationCheckoutSheetState
     extends ConsumerState<_ActivationCheckoutSheet> {
   bool _isProcessing = false;
+  bool _isLoadingLiveRate = true;
   String? _errorMessage;
+  double? _liveRetailPriceUsd;
+  double? _liveWholesaleUsd;
+  String? _liveSupplierId;
+  int _liveStockCount = 0;
 
-  double get _retailPriceUsd => double.parse(
-    (widget.service.basePriceUsd * 1.45 + 0.15).toStringAsFixed(2),
-  );
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fetchLiveCarrierQuote());
+  }
+
+  Future<void> _fetchLiveCarrierQuote() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingLiveRate = true;
+      _errorMessage = null;
+    });
+    try {
+      final router = ref.read(smsActivationRouterProvider);
+      final catalog = await router.getLiveCatalogForCountry(widget.country.code);
+      final slug = widget.service.id.toLowerCase();
+      final catalogEntry = catalog[slug] ??
+          (slug == 'any_other' ? catalog['other'] : null) ??
+          (slug == 'twitter' ? catalog['x'] : null);
+      if (!mounted) return;
+      if (catalogEntry != null && catalogEntry.stockCount > 0 && catalogEntry.purchasable) {
+        setState(() {
+          _liveRetailPriceUsd = catalogEntry.retailPriceUsd;
+          _liveWholesaleUsd = catalogEntry.supplierCost;
+          _liveSupplierId = catalogEntry.supplierId;
+          _liveStockCount = catalogEntry.stockCount;
+          _isLoadingLiveRate = false;
+        });
+        return;
+      }
+      if (catalogEntry != null && !catalogEntry.purchasable) {
+        setState(() {
+          _liveRetailPriceUsd = null;
+          _liveWholesaleUsd = null;
+          _liveSupplierId = catalogEntry.supplierId;
+          _liveStockCount = 0;
+          _isLoadingLiveRate = false;
+          _errorMessage =
+              'This OTP route is temporarily unavailable while carrier credits recharge. Please choose another country or contact support.';
+        });
+        return;
+      }
+
+      final prices = await router.getPrices(
+            serviceId: widget.service.id,
+            countryCode: widget.country.code,
+          );
+      if (!mounted) return;
+      if (prices.isNotEmpty && prices.first.stockCount > 0) {
+        setState(() {
+          _liveRetailPriceUsd = prices.first.retailPriceUsd;
+          _liveWholesaleUsd = prices.first.supplierCost;
+          _liveSupplierId = prices.first.supplierId;
+          _liveStockCount = prices.first.stockCount;
+          _isLoadingLiveRate = false;
+        });
+      } else if (widget.initialLivePrice != null && widget.initialLivePrice!.stockCount > 0) {
+        final fallbackLive = widget.initialLivePrice!;
+        setState(() {
+          _liveRetailPriceUsd = fallbackLive.retailPriceUsd;
+          _liveWholesaleUsd = fallbackLive.supplierCost;
+          _liveSupplierId = fallbackLive.supplierId;
+          _liveStockCount = fallbackLive.stockCount;
+          _isLoadingLiveRate = false;
+        });
+      } else {
+        setState(() {
+          _liveRetailPriceUsd = null;
+          _liveWholesaleUsd = null;
+          _liveSupplierId = null;
+          _liveStockCount = 0;
+          _isLoadingLiveRate = false;
+          _errorMessage =
+              'No live stock available right now for ${widget.service.name} in ${widget.country.name}. Please choose another country or service.';
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _liveRetailPriceUsd = null;
+        _liveWholesaleUsd = null;
+        _liveSupplierId = null;
+        _liveStockCount = 0;
+        _isLoadingLiveRate = false;
+        _errorMessage = 'Unable to verify live carrier stock: ${e.toString().replaceAll('Exception: ', '')}';
+      });
+    }
+  }
+
+  double get _retailPriceUsd =>
+      _liveRetailPriceUsd ??
+      SmsActivationSupplierInterface.calculateRetailPriceUsd(
+        widget.service.basePriceUsd,
+      );
 
   double get _retailPriceGhs =>
       PaystackService.convertUsdToGhs(_retailPriceUsd);
 
   Future<void> _handlePayment() async {
+    if (_isLoadingLiveRate || _liveRetailPriceUsd == null || _liveStockCount <= 0) {
+      return;
+    }
     final user = ref.read(currentUserProvider);
     if (user != null && !user.isEmailVerified) {
       EmailVerificationRequiredDialog.show(context, user.email);
+      return;
+    }
+
+    final router = ref.read(smsActivationRouterProvider);
+    final fundedOk = await router.hasFundedBalanceForOrder(
+      _liveSupplierId ?? 'herosms',
+      _liveWholesaleUsd ?? 0.50,
+      countryCode: widget.country.code,
+      serviceId: widget.service.id,
+    );
+    if (!mounted) return;
+    if (!fundedOk) {
+      setState(() {
+        _errorMessage =
+            'This OTP route is temporarily unavailable while carrier credits recharge. No funds were charged.';
+      });
       return;
     }
 
@@ -1232,15 +1449,22 @@ class _ActivationCheckoutSheetState
     final walletBalance = wallet?.balance ?? 0.0;
     final currency = ref.read(activeCurrencyProvider);
 
+    final discountInfo = ReferralService().calculateDiscount(
+      availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+      originalPriceUsd: _retailPriceUsd,
+    );
+    final bonusDiscountUsd = discountInfo.discountUsd;
+    final netPayableUsd = discountInfo.payableUsd;
+    final netPayableGhs = PaystackService.convertUsdToGhs(netPayableUsd);
+
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
     });
 
     try {
-      // 1. Universal Wallet-First Payment Check
-      if (walletBalance >= _retailPriceUsd) {
-
+      // 1. Universal Wallet-First / Full-Bonus Payment Check
+      if (netPayableUsd <= 0 || walletBalance >= netPayableUsd) {
         final order = await ref
             .read(smsActivationControllerProvider.notifier)
             .orderActivation(
@@ -1255,6 +1479,13 @@ class _ActivationCheckoutSheetState
         if (order != null && mounted) {
           Navigator.of(context).pop();
           widget.onOrderComplete(order);
+        } else if (mounted) {
+          final asyncErr = ref.read(smsActivationControllerProvider).error;
+          setState(() {
+            _isProcessing = false;
+            _errorMessage = asyncErr?.toString().replaceAll('Exception: ', '') ??
+                'Unable to complete activation. No funds were charged.';
+          });
         }
         return;
       }
@@ -1264,8 +1495,8 @@ class _ActivationCheckoutSheetState
 
       final initResult = await PaystackService.initializeTransaction(
         email: email,
-        amountUsd: _retailPriceUsd,
-        amountGhs: _retailPriceGhs,
+        amountUsd: netPayableUsd,
+        amountGhs: netPayableGhs,
         planName: 'SMS Activation (${widget.service.name})',
         countryCode: widget.country.code,
         metadata: {
@@ -1274,6 +1505,7 @@ class _ActivationCheckoutSheetState
           'service_name': widget.service.name,
           'country_code': widget.country.code,
           'order_type': 'sms',
+          'referral_discount_used': bonusDiscountUsd,
         },
       );
 
@@ -1282,14 +1514,17 @@ class _ActivationCheckoutSheetState
       if (initResult.success && initResult.authorizationUrl != null) {
         final checkoutExtra = {
           'initResult': initResult,
-          'usdAmount': _retailPriceUsd,
-          'localAmount': currency.fromUsd(_retailPriceUsd),
+          'usdAmount': netPayableUsd,
+          'localAmount': currency.fromUsd(netPayableUsd),
           'currency': currency,
           'orderType': 'sms',
           'orderMetadata': {
             'service_id': widget.service.id,
             'service_name': widget.service.name,
             'country_code': widget.country.code,
+            'country_name': widget.country.name,
+            'original_usd_amount': _retailPriceUsd,
+            'referral_discount_used': bonusDiscountUsd,
           },
         };
         Navigator.of(context).pop(checkoutExtra);
@@ -1315,11 +1550,20 @@ class _ActivationCheckoutSheetState
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final currency = ref.watch(activeCurrencyProvider);
+    final user = ref.watch(currentUserProvider);
     final wallet = ref.watch(walletStreamProvider).value;
     final walletBalance = wallet?.balance ?? 0.0;
-    final hasSufficientWallet = walletBalance >= _retailPriceUsd;
+    final discountInfo = ReferralService().calculateDiscount(
+      availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+      originalPriceUsd: _retailPriceUsd,
+    );
+    final bonusDiscountUsd = discountInfo.discountUsd;
+    final netPayableUsd = discountInfo.payableUsd;
+    final hasWelcomeCredit = (user?.referralBonusCredit ?? 0.0) > 0;
+    final meetsReferralMin = discountInfo.meetsMinimumOrder;
+    final hasSufficientWallet = netPayableUsd <= 0 || walletBalance >= netPayableUsd;
 
-    final retailPriceLocal = currency.fromUsd(_retailPriceUsd);
+    final retailPriceLocal = currency.fromUsd(netPayableUsd);
     final walletBalanceLocal = currency.fromUsd(walletBalance);
 
     return Container(
@@ -1421,7 +1665,9 @@ class _ActivationCheckoutSheetState
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            currency.format(retailPriceLocal),
+                            _isLoadingLiveRate
+                                ? 'Checking live...'
+                                : currency.format(retailPriceLocal),
                             style: GoogleFonts.spaceGrotesk(
                               fontSize: 24,
                               fontWeight: FontWeight.w800,
@@ -1432,6 +1678,84 @@ class _ActivationCheckoutSheetState
                       ),
                     ],
                   ),
+                  if (!_isLoadingLiveRate && _liveStockCount > 0) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Live Carrier Availability',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.lightTextSecondary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '$_liveStockCount in stock',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (bonusDiscountUsd > 0) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Referral Welcome Bonus',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.success,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '-${currency.format(currency.fromUsd(bonusDiscountUsd))}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else if (hasWelcomeCredit && !meetsReferralMin) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Icon(Icons.card_giftcard_rounded, size: 14, color: AppColors.warning),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '\$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome bonus applies on \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ orders (kept safe for later)',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.warning,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (!currency.isUsd) ...[
                     const SizedBox(height: 4),
                     Row(
@@ -1450,7 +1774,7 @@ class _ActivationCheckoutSheetState
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '\$$_retailPriceUsd USD',
+                          '\$${netPayableUsd.toStringAsFixed(2)} USD',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1612,18 +1936,23 @@ class _ActivationCheckoutSheetState
               width: double.infinity,
               height: 52,
               child: ElevatedButton(
-                onPressed: _isProcessing ? () {} : _handlePayment,
+                onPressed: (_isProcessing ||
+                        _isLoadingLiveRate ||
+                        _liveRetailPriceUsd == null ||
+                        _liveStockCount <= 0)
+                    ? null
+                    : _handlePayment,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: AppColors.onPrimary,
-                  disabledBackgroundColor: AppColors.primary,
-                  disabledForegroundColor: AppColors.onPrimary,
+                  disabledBackgroundColor: Colors.grey.withAlpha(70),
+                  disabledForegroundColor: Colors.white70,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                child: _isProcessing
+                child: (_isProcessing || _isLoadingLiveRate)
                     ? const SizedBox(
                         width: 22,
                         height: 22,
@@ -1632,9 +1961,11 @@ class _ActivationCheckoutSheetState
                           valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                         ),
                       )
-                    : const Text(
-                        'Make Payment',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    : Text(
+                        (_liveRetailPriceUsd == null || _liveStockCount <= 0)
+                            ? 'Currently Out of Stock'
+                            : 'Make Payment',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                       ),
               ),
             ),

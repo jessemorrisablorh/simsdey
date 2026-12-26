@@ -136,7 +136,7 @@ class ActiveCallScreen extends ConsumerWidget {
                       const SizedBox(height: 14),
 
                       // Call Status or Duration
-                      if (activeCall.status == CallStatus.connected)
+                      if (activeCall.status == CallStatus.connected) ...[
                         Text(
                           Formatters.formatDuration(activeCall.durationSeconds),
                           style: GoogleFonts.spaceGrotesk(
@@ -145,8 +145,27 @@ class ActiveCallScreen extends ConsumerWidget {
                             color: AppColors.primaryLight,
                             letterSpacing: 1.5,
                           ),
-                        )
-                      else
+                        ),
+                        if (activeCall.remainingSecondsBeforeCutoff != null &&
+                            activeCall.remainingSecondsBeforeCutoff! <= 15) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.warning.withAlpha(45),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              'Auto-cutoff in ${activeCall.remainingSecondsBeforeCutoff}s • Low credits',
+                              style: const TextStyle(
+                                color: AppColors.warning,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ] else
                         Text(
                           activeCall.status.displayName,
                           style: GoogleFonts.poppins(
@@ -179,6 +198,70 @@ class ActiveCallScreen extends ConsumerWidget {
   );
   }
 
+  void _showDtmfSheet(BuildContext context, WidgetRef ref) {
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 24,
+            right: 24,
+            top: 20,
+            bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 28,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'In-Call Keypad (DTMF)',
+                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 16),
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.5,
+                  children: keys.map((digit) {
+                    return Material(
+                      color: Colors.white.withAlpha(20),
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          ref.read(activeCallProvider.notifier).sendDtmf(digit);
+                        },
+                        child: Center(
+                          child: Text(
+                            digit,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildActiveCallControls(
     BuildContext context,
     WidgetRef ref,
@@ -200,11 +283,7 @@ class ActiveCallScreen extends ConsumerWidget {
               icon: Icons.dialpad_rounded,
               label: 'Keypad',
               isActive: false,
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('DTMF keypad tones supported during active calls.')),
-                );
-              },
+              onTap: () => _showDtmfSheet(context, ref),
             ),
             _buildCallOptionButton(
               icon: call.isSpeakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
@@ -235,9 +314,6 @@ class ActiveCallScreen extends ConsumerWidget {
             icon: const Icon(Icons.call_end_rounded, color: Colors.white, size: 34),
             onPressed: () async {
               await ref.read(activeCallProvider.notifier).endCall();
-              if (context.mounted && Navigator.of(context).canPop()) {
-                context.pop();
-              }
             },
           ),
         ),
@@ -273,9 +349,6 @@ class ActiveCallScreen extends ConsumerWidget {
                 icon: const Icon(Icons.call_end, color: Colors.white, size: 32),
                 onPressed: () async {
                   await ref.read(activeCallProvider.notifier).endCall();
-                  if (context.mounted && Navigator.of(context).canPop()) {
-                    context.pop();
-                  }
                 },
               ),
             ),

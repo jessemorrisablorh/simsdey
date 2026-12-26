@@ -2,9 +2,8 @@ import { ITelecomProvider } from './telecom.interface';
 import { ESimProvisionResult } from '../types/telecom';
 import { EsimAccessProvider } from './esimaccess.provider';
 import { EsimGoProvider } from './esimgo.provider';
-import { MockTelecomProvider } from './mock.provider';
 
-export type ESimSupplierId = 'esim_access' | 'esim_go' | 'mock';
+export type ESimSupplierId = 'esim_access' | 'esim_go';
 
 export class ESimMultiSupplierRouter {
   private suppliers: Map<string, ITelecomProvider> = new Map();
@@ -22,8 +21,6 @@ export class ESimMultiSupplierRouter {
 
     this.suppliers.set('esim_go', new EsimGoProvider(esimGoApiKey));
     this.suppliers.set('esimgo', this.suppliers.get('esim_go')!);
-
-    this.suppliers.set('mock', new MockTelecomProvider());
   }
 
   /**
@@ -68,9 +65,9 @@ export class ESimMultiSupplierRouter {
         return await secondarySupplier.provisionESim(userId, productId, countryCode, dataMb, days);
       } catch (failoverErr) {
         console.error(`[ESimRouter] Secondary supplier ${secondaryId} also failed:`, failoverErr);
-        // Fallback to internal engine as last resort to preserve user transaction
-        const fallback = this.getSupplier('mock');
-        return await fallback.provisionESim(userId, productId, countryCode, dataMb, days);
+        throw failoverErr instanceof Error
+          ? failoverErr
+          : new Error('Unable to provision eSIM from active carriers.');
       }
     }
   }

@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/providers/currency_provider.dart';
+import '../../../core/services/app_providers.dart';
 import '../../../core/services/paystack_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../shared/widgets/country_flag_avatar.dart';
 import '../../../shared/widgets/email_verification_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../referral/services/referral_service.dart';
 import '../../wallet/providers/wallet_provider.dart';
 import '../models/esim_model.dart';
 import '../providers/esim_provider.dart';
@@ -44,7 +46,12 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
 
     final wallet = ref.read(walletStreamProvider).value;
     final walletBalance = wallet?.balance ?? 0.0;
-    final planPriceUsd = widget.plan.price;
+    final discountInfo = ReferralService().calculateDiscount(
+      availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+      originalPriceUsd: widget.plan.price,
+    );
+    final bonusDiscountUsd = discountInfo.discountUsd;
+    final planPriceUsd = discountInfo.payableUsd;
 
     setState(() {
       _isProcessing = true;
@@ -52,18 +59,28 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
     });
 
     try {
-      // 1. Universal Wallet-First Payment Check
-      if (walletBalance >= planPriceUsd) {
+      // 1. Universal Wallet-First / Full-Bonus Payment Check
+      if (planPriceUsd <= 0 || walletBalance >= planPriceUsd) {
         final order = await ref
             .read(esimControllerProvider.notifier)
             .purchaseEsim(widget.plan);
-        if (mounted) {
+        if (order != null && mounted) {
           Navigator.of(context).pop(order);
+        } else if (mounted) {
+          final asyncErr = ref.read(esimControllerProvider).error;
+          setState(() {
+            _isProcessing = false;
+            _errorMessage = asyncErr?.toString().replaceAll('Exception: ', '') ??
+                'Unable to provision eSIM right now. No funds were charged.';
+          });
         }
         return;
       }
 
-      // 2. Insufficient Wallet Balance -> Initialize Payment Gateway via API
+      // 2. Insufficient Wallet Balance -> Precheck live eSIM inventory BEFORE opening Paystack
+      await ref.read(telecomServiceProvider).precheckEsimPurchase(widget.plan);
+
+      // 3. Initialize Payment Gateway via API
       final email = user?.email ?? 'customer@simsdey.com';
       final amountGhs = PaystackService.convertUsdToGhs(planPriceUsd);
       final currency = ref.read(activeCurrencyProvider);
@@ -79,6 +96,7 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
           'plan_id': widget.plan.id,
           'country_name': widget.plan.countryName,
           'order_type': 'esim',
+          'referral_discount_used': bonusDiscountUsd,
         },
       );
 
@@ -91,7 +109,10 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
           'localAmount': currency.fromUsd(planPriceUsd),
           'currency': currency,
           'orderType': 'esim',
-          'orderMetadata': {'plan': widget.plan},
+          'orderMetadata': {
+            'plan': widget.plan,
+            'referral_discount_used': bonusDiscountUsd,
+          },
         };
         Navigator.of(context).pop(checkoutExtra);
         return;
@@ -119,11 +140,21 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final currency = ref.watch(activeCurrencyProvider);
+    final user = ref.watch(currentUserProvider);
     final wallet = ref.watch(walletStreamProvider).value;
     final walletBalance = wallet?.balance ?? 0.0;
-    final hasSufficientWallet = walletBalance >= widget.plan.price;
 
-    final planPriceLocal = currency.fromUsd(widget.plan.price);
+    final discountInfo = ReferralService().calculateDiscount(
+      availableBonusCredit: user?.referralBonusCredit ?? 0.0,
+      originalPriceUsd: widget.plan.price,
+    );
+    final bonusDiscountUsd = discountInfo.discountUsd;
+    final netPayableUsd = discountInfo.payableUsd;
+    final hasWelcomeCredit = (user?.referralBonusCredit ?? 0.0) > 0;
+    final meetsReferralMin = discountInfo.meetsMinimumOrder;
+    final hasSufficientWallet = netPayableUsd <= 0 || walletBalance >= netPayableUsd;
+
+    final planPriceLocal = currency.fromUsd(netPayableUsd);
     final walletBalanceLocal = currency.fromUsd(walletBalance);
 
     return Container(
@@ -235,6 +266,55 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
+                  if (bonusDiscountUsd > 0) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Referral Welcome Bonus',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.success,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '-${currency.format(currency.fromUsd(bonusDiscountUsd))}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                  ] else if (hasWelcomeCredit && !meetsReferralMin) ...[
+                    Row(
+                      children: [
+                        const Icon(Icons.card_giftcard_rounded, size: 14, color: AppColors.warning),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '\$${ReferralService.welcomeBonusUsd.toStringAsFixed(2)} welcome bonus applies on \$${ReferralService.minQualifyingOrderUsd.toStringAsFixed(0)}+ orders (kept safe in your account)',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.warning,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                  ],
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -251,7 +331,7 @@ class _PaystackPaymentSheetState extends ConsumerState<PaystackPaymentSheet> {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        '\$${widget.plan.price.toStringAsFixed(2)} USD',
+                        '\$${netPayableUsd.toStringAsFixed(2)} USD',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,

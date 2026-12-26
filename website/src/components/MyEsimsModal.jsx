@@ -55,29 +55,37 @@ export default function MyEsimsModal({ isOpen, onClose }) {
 
   return (
     <>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-        <div 
-          className="bg-obsidian-surface border border-obsidian-border rounded-[28px] max-w-xl w-full p-6 sm:p-7 relative shadow-2xl max-h-[85vh] flex flex-col"
-          onClick={(e) => e.stopPropagation()}
-        >
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="my-esims-heading"
+        className="bg-obsidian-surface border border-obsidian-border rounded-[28px] max-w-xl w-full p-6 sm:p-7 relative shadow-2xl max-h-[85vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
           {/* Header */}
           <div className="flex items-center justify-between pb-4 border-b border-obsidian-border/70 shrink-0">
             <div className="flex items-center gap-3">
               <div className="p-2.5 rounded-xl bg-brand-500/10 text-brand-400 border border-brand-500/20">
-                <QrCode className="w-5 h-5" />
+                <QrCode className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="font-extrabold text-white text-base sm:text-lg">
+                <h3 id="my-esims-heading" className="font-extrabold text-white text-base sm:text-lg">
                   My eSIMs
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-slate-300 mt-0.5">
                   Manage your active profiles and QR install codes
                 </p>
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-obsidian-card transition-colors"
+              aria-label="Close My eSIMs modal"
+              className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-obsidian-card transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -91,7 +99,7 @@ export default function MyEsimsModal({ isOpen, onClose }) {
               </div>
             ) : orders.length === 0 ? (
               <div className="py-16 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-slate-800 text-slate-500 flex items-center justify-center mx-auto mb-3">
+                <div className="w-12 h-12 rounded-2xl bg-slate-800 text-slate-400 flex items-center justify-center mx-auto mb-3">
                   <QrCode className="w-6 h-6" />
                 </div>
                 <h4 className="font-bold text-white text-sm">No eSIM plans yet</h4>
