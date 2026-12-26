@@ -403,10 +403,10 @@ export default function EsimMarketplacePage() {
           </div>
           <div>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white">
-              eSIM Store
+              Buy Travel eSIM Online
             </h1>
             <p className="text-xs text-slate-400 mt-0.5">
-              Digital eSIM QR Delivery • Carrier-dependent speeds
+              190+ Countries • Instant Digital eSIM QR Delivery • Zero Roaming Fees
             </p>
           </div>
         </div>

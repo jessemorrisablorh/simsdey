@@ -20,6 +20,18 @@ Options -Indexes
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
+  # Serve pre-rendered SEO HTML shells for public routes without trailing-slash redirects
+  RewriteRule ^esim/?$ /_seo/esim.html [L]
+  RewriteRule ^numbers/?$ /_seo/numbers.html [L]
+  RewriteRule ^(verify|sms-verification)/?$ /_seo/verify.html [L]
+  RewriteRule ^compatibility/?$ /_seo/compatibility.html [L]
+  RewriteRule ^referrals/?$ /_seo/referrals.html [L]
+  RewriteRule ^wallet/?$ /_seo/wallet.html [L]
+  RewriteRule ^privacy/?$ /_seo/privacy.html [L]
+  RewriteRule ^terms/?$ /_seo/terms.html [L]
+  RewriteRule ^cookies/?$ /_seo/cookies.html [L]
+  RewriteRule ^refund-policy/?$ /_seo/refund-policy.html [L]
+
   # React Router SPA fallback to index.html
   RewriteRule ^ /index.html [L]
 </IfModule>

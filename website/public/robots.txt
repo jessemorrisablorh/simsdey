@@ -4,9 +4,7 @@ Allow: /
 Disallow: /admin
 Disallow: /admin/*
 Disallow: /api/*
-
-# Host
-Host: https://simsdey.com
+Disallow: /_seo/
 
 # Sitemaps
 Sitemap: https://simsdey.com/sitemap.xml

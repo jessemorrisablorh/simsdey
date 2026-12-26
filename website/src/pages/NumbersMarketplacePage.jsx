@@ -497,10 +497,10 @@ export default function NumbersMarketplacePage() {
               Dedicated Virtual Lines & SMS Reception
             </div>
             <h1 className="text-3xl sm:text-5xl font-display font-extrabold text-white tracking-tight">
-              Virtual Phone Numbers
+              Buy Virtual Phone Numbers
             </h1>
             <p className="mt-2 text-slate-300 text-sm sm:text-base max-w-2xl">
-              Rent dedicated monthly phone numbers with non-VoIP carrier routes in 30+ countries for two-way SMS, calls, and business use.
+              Buy and rent dedicated private virtual phone numbers with non-VoIP carrier routes in the US &amp; Canada for two-way SMS, voice calls, and privacy.
             </p>
           </div>
 

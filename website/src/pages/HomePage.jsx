@@ -103,7 +103,7 @@ export default function HomePage() {
           </h1>
 
           <p className="mt-6 text-base sm:text-lg text-slate-200 max-w-2xl mx-auto leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] font-medium">
-            Activate prepaid 5G/4G travel eSIM data with automated QR delivery. Rent private non-VoIP phone numbers &amp; receive SMS verification OTPs worldwide.
+            Buy prepaid 5G/4G travel eSIM data with automated QR delivery on Simsdey. Buy private virtual phone numbers &amp; quick SMS verification OTPs worldwide.
           </p>
 
           {/* Quick Search Bar */}
@@ -303,7 +303,7 @@ export default function HomePage() {
                   to="/esim"
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-all shadow-lg shadow-brand-500/15"
                 >
-                  Explore eSIM Plans <ArrowRight className="w-4 h-4" />
+                  Buy Travel eSIM <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>
             </div>
@@ -342,7 +342,7 @@ export default function HomePage() {
                   to="/numbers"
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-obsidian-card border border-brand-500/50 text-brand-400 font-extrabold text-xs hover:bg-brand-500/10 transition-all"
                 >
-                  Rent Virtual Number <ArrowRight className="w-4 h-4" />
+                  Buy Virtual Number <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>
             </div>
@@ -382,7 +382,7 @@ export default function HomePage() {
                   className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-brand-500 text-obsidian-bg font-extrabold text-xs hover:bg-brand-400 transition-all shadow-lg shadow-brand-500/15"
                 >
                   <Zap className="w-4 h-4" />
-                  <span>Quick OTP Verification</span>
+                  <span>Buy Quick Verification OTP</span>
                 </Link>
               </div>
             </div>
@@ -415,6 +415,58 @@ export default function HomePage() {
             >
               Start Earning Now <ArrowRight className="w-4 h-4" />
             </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* SEO FAQ Section (Aligned with FAQPage JSON-LD) */}
+      <section className="py-16 border-t border-obsidian-border bg-obsidian-surface/30" aria-labelledby="simsdey-faq-heading">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center mb-10">
+            <h2 id="simsdey-faq-heading" className="font-display font-extrabold text-2xl sm:text-3xl text-white">
+              Frequently Asked Questions about Simsdey
+            </h2>
+            <p className="text-slate-400 text-sm mt-2">
+              Everything you need to know to buy travel eSIMs, virtual phone numbers, and quick verification OTPs on Simsdey.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="p-6 rounded-2xl bg-obsidian-card border border-obsidian-border">
+              <h3 className="font-bold text-white text-base">
+                Where can I buy a travel eSIM online with instant QR delivery?
+              </h3>
+              <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
+                You can <Link to="/esim" className="text-brand-400 hover:underline font-semibold">buy a travel eSIM on Simsdey</Link> for 190+ destinations with instant LPA QR code and manual activation delivery—no physical SIM swap or roaming fees required.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-obsidian-card border border-obsidian-border">
+              <h3 className="font-bold text-white text-base">
+                How do I buy a virtual phone number on Simsdey?
+              </h3>
+              <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
+                Open the <Link to="/numbers" className="text-brand-400 hover:underline font-semibold">Simsdey Virtual Numbers marketplace</Link> to browse live US and Canada lines, pick a daily, weekly, or monthly rental plan, and use two-way SMS and VoIP calling.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-obsidian-card border border-obsidian-border">
+              <h3 className="font-bold text-white text-base">
+                Can I buy quick verification OTP numbers on Simsdey?
+              </h3>
+              <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
+                Yes. Visit <Link to="/verify" className="text-brand-400 hover:underline font-semibold">Simsdey Quick OTP Verification</Link> to buy single-use numbers for WhatsApp, Telegram, OpenAI, Google, and 100+ apps—with automatic wallet refund if no SMS arrives within 15 minutes.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-obsidian-card border border-obsidian-border">
+              <h3 className="font-bold text-white text-base">
+                Which smartphones support Simsdey travel eSIMs?
+              </h3>
+              <p className="text-slate-400 text-xs sm:text-sm mt-2 leading-relaxed">
+                Most modern unlocked phones including iPhone XR and newer, Samsung Galaxy S20+, and Google Pixel 4+ support eSIM. Confirm your device in seconds with our <Link to="/compatibility" className="text-brand-400 hover:underline font-semibold">eSIM Compatibility Checker</Link>.
+              </p>
+            </div>
           </div>
         </div>
       </section>

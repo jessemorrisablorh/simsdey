@@ -546,10 +546,10 @@ export default function VerifyPage() {
             SMS OTP Verification • Auto Wallet Refund if No SMS
           </div>
           <h1 className="text-3xl sm:text-5xl font-display font-extrabold text-white tracking-tight">
-            Verify <span className="text-brand-500">(Quick OTP)</span>
+            Buy Quick Verification <span className="text-brand-500">OTP</span>
           </h1>
           <p className="mt-3 text-base sm:text-lg text-slate-300 max-w-2xl">
-            Get single-use virtual numbers for WhatsApp, Telegram, OpenAI, Google, and supported platforms. Automatic Simsdey wallet credit if no SMS arrives within 15 minutes.
+            Buy single-use virtual numbers for instant SMS OTP verification on WhatsApp, Telegram, OpenAI, Google, and 100+ supported platforms. Automatic Simsdey wallet credit if no SMS arrives within 15 minutes.
           </p>
           <p className="mt-2 text-xs text-slate-400 max-w-2xl">
             Notice: Simsdey is an independent telecom service provider and is not affiliated with or endorsed by listed third-party apps. Brand names and icons identify verification compatibility only.

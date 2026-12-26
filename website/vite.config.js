@@ -3,6 +3,94 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { PUBLIC_SEO_ROUTES, SITE_URL } from './src/data/seoRoutes.js';
+
+function escapeHtml(value = '') {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildRouteShellHtml(route) {
+  const highlights = (route.highlights || [])
+    .map((item) => `<li>${escapeHtml(item)}</li>`)
+    .join('');
+
+  return `<main style="max-width:960px;margin:0 auto;padding:48px 20px;font-family:Inter,system-ui,sans-serif;color:#f8fafc">
+  <header>
+    <p><a href="/" style="color:#84cc16;font-weight:700;text-decoration:none">Simsdey</a></p>
+    <nav aria-label="Primary">
+      <a href="/esim">Buy Travel eSIM</a> |
+      <a href="/numbers">Buy Virtual Phone Number</a> |
+      <a href="/verify">Buy Quick Verification OTP</a> |
+      <a href="/compatibility">eSIM Compatibility</a>
+    </nav>
+  </header>
+  <h1>${escapeHtml(route.h1 || route.title)}</h1>
+  <p>${escapeHtml(route.summary || route.description)}</p>
+  ${highlights ? `<ul>${highlights}</ul>` : ''}
+</main>`;
+}
+
+function applySeoToHtml(templateHtml, route) {
+  const canonicalUrl = `${SITE_URL}${route.path === '/' ? '/' : route.path}`;
+  const titleEsc = escapeHtml(route.title);
+  const descEsc = escapeHtml(route.description);
+  const kwEsc = escapeHtml(route.keywords || '');
+  const urlEsc = escapeHtml(canonicalUrl);
+
+  let html = templateHtml
+    .replace(/<title>[\s\S]*?<\/title>/, `<title>${titleEsc}</title>`)
+    .replace(/(<meta\s+name="title"\s+content=")[^"]*(")/, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="keywords"\s+content=")[^"]*(")/, `$1${kwEsc}$2`)
+    .replace(/(<link\s+rel="canonical"\s+href=")[^"]*(")/, `$1${urlEsc}$2`)
+    .replace(/(<meta\s+property="og:url"\s+content=")[^"]*(")/, `$1${urlEsc}$2`)
+    .replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/, `$1${descEsc}$2`)
+    .replace(/(<meta\s+name="twitter:url"\s+content=")[^"]*(")/, `$1${urlEsc}$2`)
+    .replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/, `$1${titleEsc}$2`)
+    .replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/, `$1${descEsc}$2`);
+
+  if (Array.isArray(route.jsonLd) && route.jsonLd.length > 0) {
+    const graphPayload = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@graph': route.jsonLd.map(({ '@context': _ctx, ...rest }) => rest),
+    });
+    html = html.replace(
+      /<script id="route-jsonld" type="application\/ld\+json">[\s\S]*?<\/script>/,
+      `<script id="route-jsonld" type="application/ld+json">${graphPayload}</script>`
+    );
+  }
+
+  return html.replace('<div id="root"></div>', `<div id="root">${buildRouteShellHtml(route)}</div>`);
+}
+
+function seoPrerenderPlugin() {
+  return {
+    name: 'simsdey-seo-prerender',
+    closeBundle() {
+      const distDir = path.resolve(__dirname, 'dist');
+      const indexPath = path.join(distDir, 'index.html');
+      if (!fs.existsSync(indexPath)) return;
+
+      const templateHtml = fs.readFileSync(indexPath, 'utf8');
+      const seoDir = path.join(distDir, '_seo');
+      fs.mkdirSync(seoDir, { recursive: true });
+
+      for (const route of PUBLIC_SEO_ROUTES) {
+        const rendered = applySeoToHtml(templateHtml, route);
+        if (route.path === '/') {
+          fs.writeFileSync(indexPath, rendered, 'utf8');
+        } else {
+          fs.writeFileSync(path.join(seoDir, `${route.slug}.html`), rendered, 'utf8');
+        }
+      }
+    },
+  };
+}
 
 function loadDevCatalogKeys() {
   const out = {};
@@ -803,7 +891,7 @@ function injectHeader(headerName, getValue) {
 }
 
 export default defineConfig({
-  plugins: [react(), devOtpCatalogPlugin()],
+  plugins: [react(), devOtpCatalogPlugin(), seoPrerenderPlugin()],
   server: {
     port: 3000,
     open: true,
